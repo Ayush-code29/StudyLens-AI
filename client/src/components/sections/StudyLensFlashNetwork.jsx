@@ -1,291 +1,135 @@
-
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
-  GraduationCap,
-  FileText,
-  BrainCircuit,
-  Library,
-} from "lucide-react";
+  AnimatePresence,
+  motion,
+  useInView,
+  useMotionValue,
+  useReducedMotion,
+  useScroll,
+  useSpring,
+  useTransform,
+} from "framer-motion";
+import { BrainCircuit, FileText, GraduationCap, Library } from "lucide-react";
 import { siYoutube } from "simple-icons";
 
-const FEATURES = [
-  {
-    id: "youtube",
-    label: "YouTube Lecture AI",
-    shortLabel: "YouTube AI",
-    description: "Turn lectures into clear notes and summaries.",
-    tooltip: "Turn lectures into smart notes and summaries.",
-    color: "#FF5555",
-    icon: YoutubeIcon,
-    position: { left: "14%", top: "23%" },
-  },
-  {
-    id: "pdf",
-    label: "PDF Helper",
-    shortLabel: "PDF Helper",
-    description: "Understand PDFs with notes and document Q&A.",
-    tooltip: "Understand PDFs, generate notes and ask questions.",
-    color: "#F59E0B",
-    icon: FileText,
-    position: { left: "14%", top: "77%" },
-  },
-  {
-    id: "study",
-    label: "Study AI",
-    shortLabel: "Study AI",
-    description: "Learn concepts and solve doubts with AI.",
-    tooltip: "Learn any topic and solve your doubts with AI.",
-    color: "#A78BFA",
-    icon: BrainCircuit,
-    position: { left: "86%", top: "23%" },
-  },
-  {
-    id: "library",
-    label: "My Study Library",
-    shortLabel: "Study Library",
-    description: "Keep your notes and learning resources together.",
-    tooltip: "Keep all your notes and study material organized.",
-    color: "#60A5FA",
-    icon: Library,
-    position: { left: "86%", top: "77%" },
-  },
-];
-
-function YoutubeIcon({ className, style }) {
+function YoutubeIcon({ className }) {
   return (
-    <svg
-      role="img"
-      viewBox="0 0 24 24"
-      className={className}
-      style={style}
-      fill="currentColor"
-      aria-label="YouTube"
-    >
+    <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden="true">
       <path d={siYoutube.path} />
     </svg>
   );
 }
 
-function Starfield() {
+/* x and y are fractions of the network area */
+const FEATURES = [
+  { id: "youtube", label: "YouTube Lecture AI", short: "YouTube AI", icon: YoutubeIcon, x: 0.14, y: 0.2,
+    description: "Turn lectures into clear notes and summaries." },
+  { id: "pdf", label: "PDF Helper", short: "PDF Helper", icon: FileText, x: 0.14, y: 0.75,
+    description: "Understand PDFs with notes and document Q&A." },
+  { id: "study", label: "Study AI", short: "Study AI", icon: BrainCircuit, x: 0.86, y: 0.2,
+    description: "Learn concepts and solve doubts with AI." },
+  { id: "library", label: "My Study Library", short: "Study Library", icon: Library, x: 0.86, y: 0.75,
+    description: "Keep your notes and learning resources together." },
+];
+
+const ease = [0.22, 1, 0.36, 1];
+
+function Starfield({ animate }) {
   const canvasRef = useRef(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    const ctx = canvas?.getContext("2d");
+    if (!ctx) return;
 
-    const context = canvas.getContext("2d");
-    if (!context) return;
-
-    let animationFrame;
+    let frame;
+    let stars = [];
     let width = 0;
     let height = 0;
-    let stars = [];
+    let visible = true;
+
+    const draw = (time = 0) => {
+      ctx.clearRect(0, 0, width, height);
+      stars.forEach((s) => {
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255,255,255,${0.3 + Math.sin(time / 900 + s.p) * 0.2})`;
+        ctx.fill();
+      });
+    };
 
     const resize = () => {
-      const bounds = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-
-      width = bounds.width;
-      height = bounds.height;
-
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
-
-      context.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-      const count = Math.min(
-        75,
-        Math.max(28, Math.floor((width * height) / 8500))
-      );
-
-      stars = Array.from({ length: count }, () => ({
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      width = canvas.clientWidth;
+      height = canvas.clientHeight;
+      canvas.width = width * dpr;
+      canvas.height = height * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      stars = Array.from({ length: Math.min(80, Math.floor((width * height) / 9000)) }, () => ({
         x: Math.random() * width,
         y: Math.random() * height,
-        radius: 0.45 + Math.random() * 1.1,
-        alpha: 0.2 + Math.random() * 0.55,
-        phase: Math.random() * Math.PI * 2,
-        speed: 0.008 + Math.random() * 0.012,
+        r: 0.4 + Math.random() * 0.8,
+        p: Math.random() * Math.PI * 2,
       }));
+      draw();
     };
 
-    resize();
-    window.addEventListener("resize", resize);
-
-    let time = 0;
-
-    const render = () => {
-      time += 0.025;
-      context.clearRect(0, 0, width, height);
-
-      stars.forEach((star) => {
-        const alpha =
-          star.alpha + Math.sin(time + star.phase) * star.speed * 18;
-
-        context.beginPath();
-        context.arc(star.x, star.y, star.radius, 0, Math.PI * 2);
-
-        context.fillStyle = `rgba(255,255,255,${Math.max(
-          0.08,
-          Math.min(0.85, alpha)
-        )})`;
-
-        context.fill();
-      });
-
-      animationFrame = requestAnimationFrame(render);
+    const loop = (time) => {
+      if (visible) draw(time);
+      frame = requestAnimationFrame(loop);
     };
 
-    render();
+    const resizeObserver = new ResizeObserver(resize);
+    resizeObserver.observe(canvas);
+    const viewObserver = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+    });
+    viewObserver.observe(canvas);
+    if (animate) frame = requestAnimationFrame(loop);
 
     return () => {
-      cancelAnimationFrame(animationFrame);
-      window.removeEventListener("resize", resize);
+      cancelAnimationFrame(frame);
+      resizeObserver.disconnect();
+      viewObserver.disconnect();
     };
-  }, []);
+  }, [animate]);
 
-  return (
-    <canvas
-      ref={canvasRef}
-      className="pointer-events-none absolute inset-0 h-full w-full opacity-55"
-      aria-hidden="true"
-    />
-  );
+  return <canvas ref={canvasRef} aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" />;
 }
 
-function CircuitLines({ activeFeature }) {
-  const filterId = useId().replace(/:/g, "");
-
-  const routes = [
-    {
-      id: "youtube",
-      path: "M 140 120 H 300 L 390 210 H 445 L 475 260",
-    },
-    {
-      id: "pdf",
-      path: "M 140 400 H 300 L 390 310 H 445 L 475 260",
-    },
-    {
-      id: "study",
-      path: "M 860 120 H 700 L 610 210 H 555 L 525 260",
-    },
-    {
-      id: "library",
-      path: "M 860 400 H 700 L 610 310 H 555 L 525 260",
-    },
-  ];
-
-  const junctions = [
-    [300, 120],
-    [390, 210],
-    [445, 210],
-    [300, 400],
-    [390, 310],
-    [445, 310],
-    [700, 120],
-    [610, 210],
-    [555, 210],
-    [700, 400],
-    [610, 310],
-    [555, 310],
-  ];
+/* Lines are drawn in real pixels, so dots and strokes never get stretched */
+function Circuit({ size: { w, h }, activeId, inView, reduceMotion }) {
+  if (!w) return null;
 
   return (
-    <svg
-      viewBox="0 0 1000 520"
-      preserveAspectRatio="none"
-      className="pointer-events-none absolute inset-0 h-full w-full"
-      aria-hidden="true"
-    >
-      <defs>
-        <filter
-          id={filterId}
-          x="-30%"
-          y="-30%"
-          width="160%"
-          height="160%"
-        >
-          <feGaussianBlur stdDeviation="3" result="glow" />
-          <feMerge>
-            <feMergeNode in="glow" />
-            <feMergeNode in="SourceGraphic" />
-          </feMerge>
-        </filter>
-      </defs>
-
-      {junctions.map(([x, y], index) => (
-        <g key={index}>
-          <circle
-            cx={x}
-            cy={y}
-            r="5"
-            fill="#0A0B0E"
-            stroke="#34313A"
-            strokeWidth="2"
-          />
-          <circle
-            cx={x}
-            cy={y}
-            r="1.8"
-            fill="#FBBF24"
-            fillOpacity=".75"
-          />
-        </g>
-      ))}
-
-      {routes.map((route, index) => {
-        const feature = FEATURES.find((item) => item.id === route.id);
-        const active = activeFeature === route.id;
-        const duration = active ? "1.8s" : `${3 + index * 0.25}s`;
+    <svg width={w} height={h} className="pointer-events-none absolute inset-0" aria-hidden="true">
+      {FEATURES.map((f, i) => {
+        const left = f.x < 0.5;
+        const d = `M ${f.x * w} ${f.y * h} H ${(left ? 0.29 : 0.71) * w} L ${(left ? 0.39 : 0.61) * w} ${h / 2} H ${w / 2}`;
+        const active = activeId === f.id;
 
         return (
-          <g key={route.id}>
-            <path
-              d={route.path}
+          <g key={f.id}>
+            <motion.path
+              d={d}
               fill="none"
-              stroke="#24232B"
-              strokeWidth="7"
-              strokeLinecap="round"
+              stroke="white"
               strokeLinejoin="round"
+              initial={reduceMotion ? false : { pathLength: 0 }}
+              animate={{
+                pathLength: inView || reduceMotion ? 1 : 0,
+                strokeOpacity: active ? 0.7 : 0.14,
+              }}
+              transition={{ pathLength: { duration: 1.4, delay: i * 0.12, ease } }}
             />
-
-            <path
-              d={route.path}
-              fill="none"
-              stroke={active ? feature.color : "rgba(245,158,11,.32)"}
-              strokeWidth={active ? "2.5" : "1.5"}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-
-            <path
-              d={route.path}
-              fill="none"
-              stroke={active ? feature.color : "#F59E0B"}
-              strokeWidth="3"
-              strokeDasharray="42 300"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              filter={`url(#${filterId})`}
-            >
-              <animate
-                attributeName="stroke-dashoffset"
-                values="342;0"
-                dur={duration}
-                repeatCount="indefinite"
-              />
-            </path>
-
-            <circle
-              r="4"
-              fill="#FFFFFF"
-              filter={`url(#${filterId})`}
-            >
-              <animateMotion
-                path={route.path}
-                dur={duration}
-                repeatCount="indefinite"
-              />
-            </circle>
+            {inView && !reduceMotion && (
+              <path d={d} fill="none" stroke="white" strokeWidth={active ? 2.5 : 1.5}
+                strokeLinecap="round" pathLength="100" strokeDasharray="9 91"
+                style={{ filter: "drop-shadow(0 0 4px white)", opacity: active ? 1 : 0.6 }}>
+                <animate attributeName="stroke-dashoffset" values="100;0"
+                  dur={active ? "1.6s" : `${3.2 + i * 0.3}s`} repeatCount="indefinite" />
+              </path>
+            )}
           </g>
         );
       })}
@@ -293,207 +137,157 @@ function CircuitLines({ activeFeature }) {
   );
 }
 
-function CentralStudyHub({ active }) {
-  const [tilt, setTilt] = useState({ x: 0, y: 0 });
+function Hub({ active, reduceMotion }) {
+  const x = useMotionValue(0);
+  const y = useMotionValue(0);
+  const rotateX = useSpring(x, { stiffness: 160, damping: 18 });
+  const rotateY = useSpring(y, { stiffness: 160, damping: 18 });
 
-  const handlePointerMove = (event) => {
-    if (event.pointerType === "touch") return;
-
-    const rect = event.currentTarget.getBoundingClientRect();
-
-    const x =
-      (event.clientX - rect.left - rect.width / 2) /
-      (rect.width / 2);
-
-    const y =
-      (event.clientY - rect.top - rect.height / 2) /
-      (rect.height / 2);
-
-    setTilt({ x: y * -8, y: x * 9 });
+  const handleMove = (e) => {
+    if (e.pointerType !== "mouse" || reduceMotion) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    x.set((0.5 - (e.clientY - r.top) / r.height) * 18);
+    y.set(((e.clientX - r.left) / r.width - 0.5) * 18);
   };
 
-  const resetTilt = () => setTilt({ x: 0, y: 0 });
-
   return (
-    <div
-      className="relative z-10 flex items-center justify-center"
-      style={{ perspective: "800px" }}
-    >
-      {/* Subtle amber glow */}
-      <div
-        className={`pointer-events-none absolute h-36 w-36 rounded-full bg-amber-500/20 blur-3xl transition-all duration-500 sm:h-48 sm:w-48 ${
-          active
-            ? "scale-125 opacity-100"
-            : "scale-100 opacity-70"
-        }`}
-      />
-
-      {/* Dark central StudyLens tile */}
-      <div
-        onPointerMove={handlePointerMove}
-        onPointerLeave={resetTilt}
-        style={{
-          transform: `rotateX(${tilt.x}deg) rotateY(${tilt.y}deg)`,
-          transformStyle: "preserve-3d",
+    <div className="absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2">
+      {!reduceMotion &&
+        [0, 1.5].map((delay) => (
+          <motion.span
+            key={delay}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 rounded-3xl border border-white/30"
+            animate={{ scale: [1, 1.7], opacity: [0.6, 0] }}
+            transition={{ duration: 3, delay, repeat: Infinity, ease: "easeOut" }}
+          />
+        ))}
+      <motion.div
+        onPointerMove={handleMove}
+        onPointerLeave={() => {
+          x.set(0);
+          y.set(0);
         }}
-        className={`relative flex h-[76px] w-[76px] items-center justify-center rounded-[22px] border bg-[#171820] transition-all duration-300 sm:h-28 sm:w-28 sm:rounded-[28px] ${
-          active
-            ? "border-amber-400/70 shadow-[0_0_45px_rgba(245,158,11,.24)]"
-            : "border-amber-400/40 shadow-[0_0_35px_rgba(245,158,11,.14)]"
+        style={{ rotateX, rotateY, transformPerspective: 800 }}
+        className={`relative flex h-[76px] w-[76px] items-center justify-center rounded-3xl bg-white text-black transition-shadow duration-500 sm:h-28 sm:w-28 ${
+          active ? "shadow-[0_0_70px_rgba(255,255,255,0.35)]" : "shadow-[0_0_40px_rgba(255,255,255,0.15)]"
         }`}
       >
-        <GraduationCap
-          className="h-10 w-10 text-amber-400 drop-shadow-[0_0_12px_rgba(245,158,11,.25)] sm:h-14 sm:w-14"
-          strokeWidth={1.8}
-        />
-      </div>
+        <GraduationCap className="h-9 w-9 sm:h-14 sm:w-14" strokeWidth={1.6} />
+      </motion.div>
     </div>
   );
 }
 
-function FeatureNode({ feature, active, onSelect, onToggle }) {
-  const Icon = feature.icon;
+function Word({ children, progress, range }) {
+  const opacity = useTransform(progress, range, [0.14, 1]);
+  const filter = useTransform(progress, range, ["blur(4px)", "blur(0px)"]);
+  return (
+    <motion.span className="inline-block" style={{ opacity, filter }}>
+      {children}
+    </motion.span>
+  );
+}
+
+function Heading({ text, reduceMotion }) {
+  const ref = useRef(null);
+  const { scrollYProgress } = useScroll({ target: ref, offset: ["start 90%", "start 50%"] });
+  const words = text.split(" ");
 
   return (
-    <button
-      type="button"
-      aria-label={`${feature.label}: ${feature.tooltip}`}
-      aria-pressed={active}
-      onClick={() => onToggle(feature.id)}
-      onMouseEnter={() => onSelect(feature.id)}
-      onMouseLeave={() => onSelect(null)}
-      onFocus={() => onSelect(feature.id)}
-      onBlur={() => onSelect(null)}
-      style={{
-        left: feature.position.left,
-        top: feature.position.top,
-        "--feature-color": feature.color,
-      }}
-      className={`group absolute z-20 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-1.5 rounded-xl p-1.5 text-center outline-none transition-transform duration-300 sm:gap-2 sm:p-2 ${
-        active ? "scale-105" : "hover:scale-105"
-      }`}
-    >
-      {/* Feature tooltip */}
-      <span
-        role="tooltip"
-        aria-hidden={!active}
-        className={`pointer-events-none absolute bottom-[calc(100%+9px)] left-1/2 z-30 w-max max-w-[155px] -translate-x-1/2 rounded-lg border px-3 py-2 text-center text-[10px] font-medium leading-relaxed shadow-xl backdrop-blur-xl transition-all duration-300 sm:max-w-[190px] sm:text-xs ${
-          active
-            ? "translate-y-0 opacity-100"
-            : "translate-y-2 opacity-0"
-        }`}
-        style={{
-          color: feature.color,
-          backgroundColor: "#171820",
-          borderColor: `${feature.color}55`,
-        }}
-      >
-        {feature.tooltip}
-
-        <span
-          className="absolute left-1/2 top-full -translate-x-1/2 border-[5px] border-transparent"
-          style={{ borderTopColor: "#171820" }}
-        />
-      </span>
-
-      {/* Feature icon */}
-      <span
-        className={`flex h-10 w-10 items-center justify-center rounded-full border bg-[#111218]/95 shadow-lg backdrop-blur-md transition-all duration-300 sm:h-[54px] sm:w-[54px] ${
-          active
-            ? "border-[var(--feature-color)] shadow-[0_0_24px_var(--feature-color)]"
-            : "border-white/15 group-hover:border-white/40"
-        }`}
-      >
-        <Icon
-          className="h-[19px] w-[19px] sm:h-6 sm:w-6"
-          style={{ color: feature.color }}
-          strokeWidth={1.8}
-        />
-      </span>
-
-      {/* Feature label */}
-      <span
-        className={`whitespace-nowrap rounded-full border px-2 py-1 text-[9px] font-medium leading-none backdrop-blur-md transition-colors sm:px-3 sm:py-1.5 sm:text-[11px] ${
-          active
-            ? "border-white/20 bg-[#171820] text-white"
-            : "border-white/10 bg-[#101116]/90 text-zinc-300"
-        }`}
-      >
-        <span className="sm:hidden">{feature.shortLabel}</span>
-        <span className="hidden sm:inline">{feature.label}</span>
-      </span>
-    </button>
+    <h2 ref={ref} className="mx-auto max-w-2xl text-4xl font-medium leading-[1.1] tracking-[-0.045em] sm:text-6xl">
+      {words.map((word, i) => (
+        <React.Fragment key={i}>
+          {reduceMotion ? (
+            word
+          ) : (
+            <Word progress={scrollYProgress} range={[i / words.length, (i + 1) / words.length]}>
+              {word}
+            </Word>
+          )}{" "}
+        </React.Fragment>
+      ))}
+    </h2>
   );
 }
 
 export default function StudyLensFlashNetwork({ className = "" }) {
-  const [activeFeature, setActiveFeature] = useState(null);
+  const [activeId, setActiveId] = useState(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const areaRef = useRef(null);
+  const inView = useInView(areaRef, { amount: 0.3 });
+  const reduceMotion = useReducedMotion();
+  const selected = FEATURES.find((f) => f.id === activeId);
 
-  const selectedFeature = FEATURES.find(
-    (feature) => feature.id === activeFeature
-  );
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      setSize({ w: entry.contentRect.width, h: entry.contentRect.height });
+    });
+    observer.observe(areaRef.current);
+    return () => observer.disconnect();
+  }, []);
 
   return (
-    <section
-      className={`relative isolate w-full overflow-hidden bg-[#0A0B0E] py-10 text-white sm:py-16 ${className}`}
-    >
-      <Starfield />
+    <section className={`relative isolate w-full overflow-hidden bg-[#0A0A0A] py-24 text-white md:py-32 ${className}`}>
+      <Starfield animate={!reduceMotion} />
 
-      <div className="pointer-events-none absolute left-1/2 top-1/2 h-72 w-[min(85%,48rem)] -translate-x-1/2 -translate-y-1/2 rounded-full bg-amber-500/[.07] blur-[100px]" />
+      <div className="relative mx-auto max-w-6xl px-4 text-center sm:px-6">
+        <Heading text="One workspace. Four ways to learn." reduceMotion={reduceMotion} />
+        <p className="mx-auto mt-6 max-w-md text-[15px] leading-[1.8] text-white/55">
+          Everything you need to understand, explore, and organize what you learn.
+        </p>
 
-      <div className="relative z-10 mx-auto w-full max-w-6xl px-3 sm:px-6">
-        {/* Section heading */}
-        <div className="mb-3 text-center sm:mb-5">
-          
+        <div ref={areaRef} className="relative mx-auto mt-10 h-[340px] w-full max-w-5xl sm:h-[440px]">
+          <Circuit size={size} activeId={activeId} inView={inView} reduceMotion={reduceMotion} />
 
-          <h2 className="mt-2 text-xl font-semibold tracking-tight text-white sm:text-3xl">
-            One workspace. Four ways to learn.
-          </h2>
+          {FEATURES.map((f) => {
+            const Icon = f.icon;
+            const active = activeId === f.id;
 
-          <p className="mx-auto mt-2 max-w-lg text-xs leading-relaxed text-zinc-400 sm:text-sm">
-            Everything you need to understand, explore, and organize what you learn.
-          </p>
-        </div>
-
-        {/* Network animation */}
-        <div className="relative mx-auto h-[330px] w-full max-w-5xl sm:h-[420px] md:h-[470px]">
-          <CircuitLines activeFeature={activeFeature} />
-
-          {FEATURES.map((feature) => (
-            <FeatureNode
-              key={feature.id}
-              feature={feature}
-              active={activeFeature === feature.id}
-              onSelect={setActiveFeature}
-              onToggle={(id) =>
-                setActiveFeature((current) =>
-                  current === id ? null : id
-                )
-              }
-            />
-          ))}
-
-          <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
-            <CentralStudyHub active={Boolean(activeFeature)} />
-          </div>
-        </div>
-
-        {/* Selected feature description */}
-        <div className="mx-auto mt-1 min-h-[42px] max-w-md text-center">
-          {selectedFeature ? (
-            <>
-              <p
-                className="text-xs font-semibold sm:text-sm"
-                style={{ color: selectedFeature.color }}
+            return (
+              <button
+                key={f.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setActiveId(f.id)}
+                onPointerEnter={(e) => e.pointerType === "mouse" && setActiveId(f.id)}
+                onPointerLeave={(e) => e.pointerType === "mouse" && setActiveId(null)}
+                onFocus={() => setActiveId(f.id)}
+                onBlur={() => setActiveId(null)}
+                style={{ left: `${f.x * 100}%`, top: `${f.y * 100}%` }}
+                className="group absolute z-20 flex -translate-x-1/2 -translate-y-[28px] flex-col items-center gap-2 rounded-xl p-1.5 focus-visible:outline focus-visible:outline-1 focus-visible:outline-white sm:-translate-y-[36px] sm:p-2"
               >
-                {selectedFeature.label}
-              </p>
+                <span
+                  className={`flex h-11 w-11 items-center justify-center rounded-2xl border transition-all duration-300 group-hover:scale-110 sm:h-14 sm:w-14 ${
+                    active ? "border-white bg-white text-black" : "border-white/20 bg-[#0E0E0E] text-white"
+                  }`}
+                >
+                  <Icon className="h-5 w-5 sm:h-6 sm:w-6" />
+                </span>
+                <span className={`whitespace-nowrap bg-[#0A0A0A] px-1.5 text-[11px] sm:text-[13px] ${active ? "text-white" : "text-white/60"}`}>
+                  <span className="sm:hidden">{f.short}</span>
+                  <span className="hidden sm:inline">{f.label}</span>
+                </span>
+              </button>
+            );
+          })}
 
-              <p className="mt-1 text-[11px] text-zinc-400 sm:text-xs">
-                {selectedFeature.description}
-              </p>
-            </>
-          ):<span></span>}
+          <Hub active={Boolean(selected)} reduceMotion={reduceMotion} />
+        </div>
+
+        <div aria-live="polite" className="mx-auto min-h-[48px] max-w-md">
+          <AnimatePresence mode="wait">
+            <motion.p
+              key={activeId ?? "hint"}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.2 }}
+              className={`text-sm ${selected ? "text-white" : "text-white/40"}`}
+            >
+              {selected ? selected.description : "Hover or tap a tool to see what it does."}
+            </motion.p>
+          </AnimatePresence>
         </div>
       </div>
     </section>

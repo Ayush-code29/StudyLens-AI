@@ -1,5 +1,21 @@
+import { useRef } from "react";
+import {
+  motion,
+  useMotionValue,
+  useReducedMotion,
+  useSpring,
+} from "framer-motion";
 
-import { useRef, useState } from "react";
+const SIZES = {
+  sm: "min-h-[300px]",
+  md: "min-h-[420px]",
+  lg: "min-h-[500px]",
+};
+
+const spring = { stiffness: 180, damping: 22 };
+
+const spotlight = (size, alpha) =>
+  `radial-gradient(${size}px circle at var(--mouse-x, 50%) var(--mouse-y, 0%), rgba(255,255,255,${alpha}), transparent 70%)`;
 
 export function GlowCard({
   children,
@@ -7,100 +23,59 @@ export function GlowCard({
   customSize = false,
   size = "md",
 }) {
-  const cardRef = useRef(null);
-  const [tilt, setTilt] = useState({ x: 0, y: 0 });
+  const ref = useRef(null);
+  const reduceMotion = useReducedMotion();
+  const x = useMotionValue(0);
+  const y = useMotionValue(0);
+  const rotateX = useSpring(x, spring);
+  const rotateY = useSpring(y, spring);
 
-  const sizeClasses = {
-    sm: "min-h-[300px]",
-    md: "min-h-[420px]",
-    lg: "min-h-[500px]",
-  };
+  const handleMove = (event) => {
+    if (event.pointerType !== "mouse" || !ref.current) return;
 
-  const handlePointerMove = (event) => {
-    if (event.pointerType !== "mouse") return;
+    const rect = ref.current.getBoundingClientRect();
+    const px = event.clientX - rect.left;
+    const py = event.clientY - rect.top;
 
-    const card = cardRef.current;
-    if (!card) return;
+    ref.current.style.setProperty("--mouse-x", `${px}px`);
+    ref.current.style.setProperty("--mouse-y", `${py}px`);
 
-    const rect = card.getBoundingClientRect();
-
-    const x = event.clientX - rect.left;
-    const y = event.clientY - rect.top;
-
-    card.style.setProperty("--mouse-x", `${x}px`);
-    card.style.setProperty("--mouse-y", `${y}px`);
-
-    const rotateY = ((x / rect.width) - 0.5) * 3;
-    const rotateX = ((y / rect.height) - 0.5) * -3;
-
-    setTilt({ x: rotateX, y: rotateY });
-  };
-
-  const resetPointer = () => {
-    setTilt({ x: 0, y: 0 });
-
-    if (cardRef.current) {
-      cardRef.current.style.setProperty("--mouse-x", "50%");
-      cardRef.current.style.setProperty("--mouse-y", "50%");
+    if (!reduceMotion) {
+      x.set((0.5 - py / rect.height) * 2.5);
+      y.set((px / rect.width - 0.5) * 2.5);
     }
   };
 
+  const reset = () => {
+    x.set(0);
+    y.set(0);
+  };
+
   return (
-    <div
-      ref={cardRef}
-      onPointerMove={handlePointerMove}
-      onPointerLeave={resetPointer}
-      style={{
-        "--mouse-x": "50%",
-        "--mouse-y": "50%",
-        transform: `perspective(1200px) rotateX(${tilt.x}deg) rotateY(${tilt.y}deg)`,
-      }}
-      className={`
-        group relative h-full rounded-[26px] border
-        border-white/[0.085] bg-[#141416] p-px
-        transition-[border-color,box-shadow,transform]
-        duration-500 ease-out
-        hover:border-white/[0.16]
-        hover:shadow-[0_24px_70px_rgba(0,0,0,0.32)]
-        ${!customSize ? sizeClasses[size] : ""}
-        ${className}
-      `}
+    <motion.div
+      ref={ref}
+      onPointerMove={handleMove}
+      onPointerLeave={reset}
+      style={{ rotateX, rotateY, transformPerspective: 1200 }}
+      className={`group relative h-full rounded-2xl bg-white/10 p-px ${
+        customSize ? "" : SIZES[size]
+      } ${className}`}
     >
-      {/* Neutral spotlight */}
+      {/* Light that follows the cursor along the border */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 rounded-[26px] opacity-0 transition-opacity duration-500 group-hover:opacity-100"
-        style={{
-          background: `
-            radial-gradient(
-              240px circle at var(--mouse-x) var(--mouse-y),
-              rgba(255,255,255,0.22),
-              transparent 75%
-            )
-          `,
-        }}
+        className="pointer-events-none absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-500 group-hover:opacity-100"
+        style={{ background: spotlight(260, 0.6) }}
       />
 
-      {/* Surface */}
-      <div className="relative flex h-full min-h-full flex-col overflow-hidden rounded-[25px] bg-[#101012]">
+      <div className="relative flex h-full min-h-[inherit] flex-col overflow-hidden rounded-[15px] bg-[#0E0E0E]">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-500 group-hover:opacity-100"
-          style={{
-            background: `
-              radial-gradient(
-                340px circle at var(--mouse-x) var(--mouse-y),
-                rgba(255,255,255,0.035),
-                transparent 75%
-              )
-            `,
-          }}
+          style={{ background: spotlight(380, 0.06) }}
         />
-
-        <div className="relative z-10 flex h-full flex-1 flex-col">
-          {children}
-        </div>
+        <div className="relative flex flex-1 flex-col">{children}</div>
       </div>
-    </div>
+    </motion.div>
   );
 }
