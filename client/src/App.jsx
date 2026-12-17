@@ -1,7 +1,7 @@
 
 import React from "react";
 import InkOrbitHero from "./components/sections/InkOrbitHero";
-
+import StudyLensFlashNetwork from "./components/sections/StudyLensFlashNetwork";
 const App = () => {
   const scrollToFeatures = () => {
     document.getElementById("features")?.scrollIntoView({
@@ -34,12 +34,7 @@ const App = () => {
       />
 
       {/* Features Section */}
-      <section
-        id="features"
-        className="min-h-screen bg-[#0B0B0B] px-6 py-24 text-center"
-      >
-        
-      </section>
+      <StudyLensFlashNetwork />
     </main>
   );
 };
