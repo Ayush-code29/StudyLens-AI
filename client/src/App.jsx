@@ -6,6 +6,7 @@ import InkOrbitHero from "./components/sections/InkOrbitHero";
 import StudyLensFlashNetwork from "./components/sections/StudyLensFlashNetwork";
 import StudyLensFeatures from "./components/sections/StudyLensFeatures";
 import WhyStudyLens from "./components/sections/WhyStudyLens";
+import StudyLensPricing from "./components/sections/StudyLensPricing";
 const App = () => {
   const scrollToFeatures = () => {
     document.getElementById("features")?.scrollIntoView({
@@ -45,6 +46,7 @@ const App = () => {
       <StudyLensFlashNetwork />
       <StudyLensFeatures />
       <WhyStudyLens />
+      <StudyLensPricing />
     </main>
   );
 };
