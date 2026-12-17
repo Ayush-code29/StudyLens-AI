@@ -5,7 +5,7 @@ import StudyLensNavbar from "./components/layout/StudyLensNavbar";
 import InkOrbitHero from "./components/sections/InkOrbitHero";
 import StudyLensFlashNetwork from "./components/sections/StudyLensFlashNetwork";
 import StudyLensFeatures from "./components/sections/StudyLensFeatures";
-
+import WhyStudyLens from "./components/sections/WhyStudyLens";
 const App = () => {
   const scrollToFeatures = () => {
     document.getElementById("features")?.scrollIntoView({
@@ -43,9 +43,8 @@ const App = () => {
 
       {/* Flash Network */}
       <StudyLensFlashNetwork />
-
-      {/* Three Main AI Features */}
       <StudyLensFeatures />
+      <WhyStudyLens />
     </main>
   );
 };
