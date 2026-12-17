@@ -493,11 +493,7 @@ export default function StudyLensFlashNetwork({ className = "" }) {
                 {selectedFeature.description}
               </p>
             </>
-          ) : (
-            <p className="text-[11px] text-zinc-500 sm:text-xs">
-              Tap or hover a feature to explore StudyLens.
-            </p>
-          )}
+          ):<span></span>}
         </div>
       </div>
     </section>

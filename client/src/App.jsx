@@ -1,8 +1,10 @@
 
 import React from "react";
+
 import StudyLensNavbar from "./components/layout/StudyLensNavbar";
 import InkOrbitHero from "./components/sections/InkOrbitHero";
 import StudyLensFlashNetwork from "./components/sections/StudyLensFlashNetwork";
+import StudyLensFeatures from "./components/sections/StudyLensFeatures";
 
 const App = () => {
   const scrollToFeatures = () => {
@@ -13,7 +15,6 @@ const App = () => {
 
   return (
     <main className="min-h-screen bg-[#0B0B0B] text-[#EEEEEE]">
-      {/* Navbar */}
       <StudyLensNavbar />
 
       {/* Hero Section */}
@@ -40,10 +41,11 @@ const App = () => {
         />
       </section>
 
-      {/* Features Section */}
-      <section id="features">
-        <StudyLensFlashNetwork />
-      </section>
+      {/* Flash Network */}
+      <StudyLensFlashNetwork />
+
+      {/* Three Main AI Features */}
+      <StudyLensFeatures />
     </main>
   );
 };
