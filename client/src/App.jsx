@@ -1,7 +1,9 @@
 
 import React from "react";
+import StudyLensNavbar from "./components/layout/StudyLensNavbar";
 import InkOrbitHero from "./components/sections/InkOrbitHero";
 import StudyLensFlashNetwork from "./components/sections/StudyLensFlashNetwork";
+
 const App = () => {
   const scrollToFeatures = () => {
     document.getElementById("features")?.scrollIntoView({
@@ -11,30 +13,37 @@ const App = () => {
 
   return (
     <main className="min-h-screen bg-[#0B0B0B] text-[#EEEEEE]">
+      {/* Navbar */}
+      <StudyLensNavbar />
+
       {/* Hero Section */}
-      <InkOrbitHero
-        theme="dark"
-        titleTop="Learn Smarter With"
-        titleAccent={[
-          "AI-Powered Learning",
-          "Your Personal Study AI",
-          "Intelligent Notes",
-        ]}
-        description="Turn lectures into knowledge, understand complex PDFs, and explore any topic with your personal AI learning companion."
-        primaryCta="Get Started"
-        onPrimary={scrollToFeatures}
-        secondaryCta="Explore Features"
-        onSecondary={scrollToFeatures}
-        demoSteps={[]}
-        proof={null}
-        sculptureLabel="STUDYLENS · AI"
-        sculptureHint="Drag to explore"
-        sculptureSeed={29}
-        minHeight="min(680px, 100svh)"
-      />
+      <section id="home">
+        <InkOrbitHero
+          theme="dark"
+          titleTop="Learn Smarter With"
+          titleAccent={[
+            "AI-Powered Learning",
+            "Your Personal Study AI",
+            "Intelligent Notes",
+          ]}
+          description="Turn lectures into knowledge, understand complex PDFs, and explore any topic with your personal AI learning companion."
+          primaryCta="Get Started"
+          onPrimary={scrollToFeatures}
+          secondaryCta="Explore Features"
+          onSecondary={scrollToFeatures}
+          demoSteps={[]}
+          proof={null}
+          sculptureLabel="STUDYLENS · AI"
+          sculptureHint="Drag to explore"
+          sculptureSeed={29}
+          minHeight="min(680px, 100svh)"
+        />
+      </section>
 
       {/* Features Section */}
-      <StudyLensFlashNetwork />
+      <section id="features">
+        <StudyLensFlashNetwork />
+      </section>
     </main>
   );
 };
