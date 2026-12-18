@@ -1,143 +1,141 @@
-import React, { useRef } from "react";
-import {
-  motion,
-  useReducedMotion,
-  useScroll,
-  useTransform,
-} from "framer-motion";
-import { FileText, MessageSquare, Play, ArrowUp } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { motion, useInView, useReducedMotion } from "framer-motion";
+import { ArrowUp, ArrowUpRight, FileText, MessageSquare, Play } from "lucide-react";
 
 import { GlowCard } from "../ui/spotlight-card";
 
 const ease = [0.22, 1, 0.36, 1];
 
-const card = {
-  hidden: { opacity: 0, y: 42, filter: "blur(6px)" },
-  visible: (i) => ({
-    opacity: 1,
-    y: 0,
-    filter: "blur(0px)",
-    transition: { duration: 0.8, delay: i * 0.12, ease },
-  }),
-};
+/* Steps through 0..n-1 while running, so previews play like a short loop */
+function useLoop(n, ms, run) {
+  const [step, setStep] = useState(0);
 
-/* Items inside a preview, revealed one after another */
-const item = {
-  hidden: { opacity: 0, y: 8 },
-  visible: (i) => ({
-    opacity: 1,
-    y: 0,
-    transition: { duration: 0.5, delay: 0.4 + i * 0.15, ease },
-  }),
-};
+  useEffect(() => {
+    if (!run) return;
+    const id = setInterval(() => setStep((s) => (s + 1) % n), ms);
+    return () => clearInterval(id);
+  }, [n, ms, run]);
 
-/* A text line that draws itself from left to right */
-function Line({ i, width = "100%", tone = "bg-white/15" }) {
-  return (
-    <motion.div
-      custom={i}
-      variants={{
-        hidden: { scaleX: 0 },
-        visible: (n) => ({
-          scaleX: 1,
-          transition: { duration: 0.7, delay: 0.4 + n * 0.1, ease },
-        }),
-      }}
-      className={`h-1.5 origin-left rounded-full ${tone}`}
-      style={{ width }}
-    />
-  );
+  return step;
 }
 
-/* ---------- Previews ---------- */
+const fade = (show, y = 8) => ({
+  animate: { opacity: show ? 1 : 0, y: show ? 0 : y },
+  transition: { duration: 0.45, ease },
+});
 
-function YouTubePreview() {
+/* ---------- Live previews ---------- */
+
+function YouTubePreview({ run }) {
+  const step = useLoop(3, 2600, run);
+  const active = run ? step : 1;
+  const notes = [
+    ["04:12", "Introduction and core concepts"],
+    ["21:40", "Important definitions"],
+    ["38:05", "Key takeaways"],
+  ];
+
   return (
-    <>
-      <div className="relative flex h-28 items-center justify-center rounded-lg bg-white/[0.04]">
-        <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-black transition-transform duration-500 group-hover:scale-110">
-          <Play size={15} fill="currentColor" />
+    <div className="flex h-full flex-col">
+      <div className="relative flex h-[118px] items-center justify-center overflow-hidden rounded-lg bg-white/[0.04]">
+        <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-black transition-transform duration-500 group-hover:scale-110">
+          <Play size={16} fill="currentColor" />
         </span>
         <span className="absolute bottom-3 right-3 text-[11px] tabular-nums text-white/60">
-          42:18
+          {notes[active][0]} / 42:18
         </span>
-        <div className="absolute inset-x-3 bottom-1.5 h-px bg-white/15">
-          <Line i={2} width="65%" tone="!h-px bg-white" />
+        <div className="absolute inset-x-0 bottom-0 h-[3px] bg-white/10">
+          <motion.div
+            className="h-full bg-white"
+            animate={{ width: ["16%", "52%", "88%"][active] }}
+            transition={{ duration: 2.2, ease: "easeInOut" }}
+          />
         </div>
       </div>
 
-      <ul className="mt-3">
-        {[
-          ["00:00", "Introduction and core concepts"],
-          ["12:40", "Important definitions"],
-          ["31:05", "Key takeaways"],
-        ].map(([time, label], i) => (
-          <motion.li
+      <ul className="mt-3 flex-1 space-y-1">
+        {notes.map(([time, label], i) => (
+          <li
             key={time}
-            custom={i}
-            variants={item}
-            className="flex gap-4 border-b border-white/[0.07] py-2.5 text-xs last:border-0"
+            className={`flex items-center gap-3 rounded-md px-2.5 py-2 text-xs transition-colors duration-500 ${
+              i === active ? "bg-white/[0.08] text-white" : "text-white/40"
+            }`}
           >
-            <span className="tabular-nums text-white/35">{time}</span>
-            <span className="text-white/70">{label}</span>
-          </motion.li>
+            <span className="tabular-nums">{time}</span>
+            {label}
+          </li>
         ))}
       </ul>
-    </>
+    </div>
   );
 }
 
-function PDFPreview() {
+function PDFPreview({ run }) {
+  const step = useLoop(4, 1800, run);
+  const phase = run ? step : 3;
+  const widths = ["100%", "92%", "78%", "96%", "60%"];
+
   return (
-    <>
-      <div className="space-y-2.5 px-1 pt-1">
-        <p className="mb-3 text-xs text-white/70">Chapter 01</p>
-        <Line i={0} />
-        <Line i={1} width="92%" />
-        <Line i={2} width="78%" tone="bg-white/70" />
-        <Line i={3} width="96%" />
-        <Line i={4} width="60%" />
+    <div className="flex h-full flex-col">
+      <p className="mb-3 text-xs text-white/60">Chapter 01</p>
+      <div className="space-y-2.5">
+        {widths.map((w, i) => (
+          <div key={i} className="relative h-1.5 rounded-full bg-white/15" style={{ width: w }}>
+            {i === 2 && (
+              <motion.span
+                className="absolute inset-y-[-3px] left-0 w-full origin-left rounded-sm bg-white/80"
+                animate={{ scaleX: phase >= 1 ? 1 : 0 }}
+                transition={{ duration: 0.7, ease }}
+              />
+            )}
+          </div>
+        ))}
       </div>
 
       <motion.div
-        custom={4}
-        variants={item}
-        className="mt-6 rounded-lg bg-white p-3.5 text-black"
+        {...fade(phase >= 2, 14)}
+        className="mt-auto rounded-lg bg-white p-3.5 text-black"
       >
         <p className="text-xs font-semibold">Key insight</p>
         <p className="mt-1 text-xs leading-relaxed text-black/65">
           Important information, organized from the highlighted passage.
         </p>
       </motion.div>
-    </>
+    </div>
   );
 }
 
-function StudyPreview() {
+function StudyPreview({ run }) {
+  const step = useLoop(4, 1700, run);
+  const phase = run ? step : 3;
+
   return (
     <div className="flex h-full flex-col">
       <motion.p
-        custom={0}
-        variants={item}
+        {...fade(phase >= 1)}
         className="ml-auto max-w-[85%] rounded-xl rounded-br-sm bg-white px-3 py-2 text-xs text-black"
       >
         Explain this concept in simple terms.
       </motion.p>
 
-      <motion.div custom={2} variants={item} className="mt-4">
-        <p className="mb-3 text-xs text-white/70">
-          Let’s break it down step by step.
-        </p>
+      <motion.div {...fade(phase >= 2)} className="mt-4">
+        <p className="mb-3 text-xs text-white/70">Let’s break it down step by step.</p>
         <div className="space-y-2.5">
-          <Line i={5} />
-          <Line i={6} width="88%" />
-          <Line i={7} width="64%" />
+          {["100%", "88%", "64%"].map((w, i) => (
+            <motion.div
+              key={i}
+              className="h-1.5 origin-left rounded-full bg-white/20"
+              style={{ width: w }}
+              animate={{ scaleX: phase >= 2 ? 1 : 0 }}
+              transition={{ duration: 0.6, delay: i * 0.12, ease }}
+            />
+          ))}
         </div>
       </motion.div>
 
       <div className="mt-auto flex items-center justify-between rounded-lg border border-white/10 py-1.5 pl-3 pr-1.5 text-xs text-white/35">
         Ask another question
-        <span className="rounded-md bg-white/10 p-1.5 text-white/70">
+        <span className="rounded-md bg-white/10 p-1.5 text-white/70 transition-colors duration-300 group-hover:bg-white group-hover:text-black">
           <ArrowUp size={13} />
         </span>
       </div>
@@ -145,78 +143,129 @@ function StudyPreview() {
   );
 }
 
+/* Replace each href with the real route of that tool */
 const FEATURES = [
   {
+    number: "01",
     title: "YouTube Lecture AI",
+    href: "/youtube-ai",
     description:
       "Turn hours of lectures into structured notes, clear summaries and key concepts you can revisit anytime.",
     icon: Play,
     Preview: YouTubePreview,
     tags: ["Lecture summaries", "Smart notes"],
+    span: "lg:col-span-4",
+    wide: true,
   },
   {
+    number: "02",
     title: "PDF Helper",
+    href: "/pdf-helper",
     description:
       "Go beyond reading. Explore documents, extract important information and understand complex material with ease.",
     icon: FileText,
     Preview: PDFPreview,
     tags: ["Document insights", "PDF Q&A"],
+    span: "lg:col-span-2",
   },
   {
+    number: "03",
     title: "Study AI",
+    href: "/study-ai",
     description:
       "Ask questions, simplify difficult concepts and learn at your own pace with your personal study companion.",
     icon: MessageSquare,
     Preview: StudyPreview,
     tags: ["Concept learning", "Instant explanations"],
+    span: "lg:col-span-6",
+    wide: true,
+    reverse: true,
   },
 ];
 
-/* ---------- Scroll based heading reveal ---------- */
-
-function Word({ children, progress, range }) {
-  const opacity = useTransform(progress, range, [0.14, 1]);
-  const filter = useTransform(progress, range, ["blur(4px)", "blur(0px)"]);
-
-  return (
-    <motion.span className="inline-block" style={{ opacity, filter }}>
-      {children}
-    </motion.span>
-  );
-}
-
-function Heading({ text, reduceMotion }) {
+function FeatureCard({ feature, index, reduceMotion }) {
+  const { number, title, href, description, icon: Icon, Preview, tags, span, wide, reverse } = feature;
   const ref = useRef(null);
-  const { scrollYProgress } = useScroll({
-    target: ref,
-    offset: ["start 90%", "start 45%"],
-  });
-  const words = text.split(" ");
+  const inView = useInView(ref, { amount: 0.4 });
 
   return (
-    <h2
+    <motion.div
       ref={ref}
-      className="max-w-[720px] text-[42px] font-medium leading-[1.06] tracking-[-0.05em] sm:text-6xl md:text-[68px]"
+      initial={reduceMotion ? false : { opacity: 0, y: 42, filter: "blur(6px)" }}
+      whileInView={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+      viewport={{ once: true, amount: 0.2 }}
+      transition={{ duration: 0.8, delay: (index % 2) * 0.12, ease }}
+      className={span}
     >
-      {words.map((word, i) => (
-        <React.Fragment key={i}>
-          {reduceMotion ? (
-            word
-          ) : (
-            <Word
-              progress={scrollYProgress}
-              range={[i / words.length, (i + 1) / words.length]}
-            >
-              {word}
-            </Word>
-          )}{" "}
-        </React.Fragment>
-      ))}
-    </h2>
+      <GlowCard customSize href={href} label={`Open ${title}`}>
+        <span
+          className={`flex flex-1 flex-col gap-8 p-5 sm:p-7 ${
+            wide ? `lg:items-center lg:gap-12 ${reverse ? "lg:flex-row-reverse" : "lg:flex-row"}` : ""
+          }`}
+        >
+          {/* Preview window */}
+          <span
+            className={`relative block h-[290px] w-full rounded-xl border border-white/[0.09] bg-black p-4 ${
+              wide ? "lg:flex-1" : ""
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 rounded-xl opacity-60"
+              style={{
+                backgroundImage: "radial-gradient(rgba(255,255,255,0.09) 1px, transparent 1px)",
+                backgroundSize: "18px 18px",
+                maskImage: "linear-gradient(180deg, black, transparent 60%)",
+                WebkitMaskImage: "linear-gradient(180deg, black, transparent 60%)",
+              }}
+            />
+            <span className="relative block h-full">
+              <Preview run={inView && !reduceMotion} />
+            </span>
+          </span>
+
+          {/* Text */}
+          <span className={`flex flex-col ${wide ? "lg:flex-1" : "flex-1"}`}>
+            <span className="flex items-center justify-between text-xs text-white/40">
+              <span className="flex items-center gap-2">
+                <span className="relative flex h-1.5 w-1.5">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white/60 motion-reduce:hidden" />
+                  <span className="relative h-1.5 w-1.5 rounded-full bg-white" />
+                </span>
+                Live preview
+              </span>
+              <span className="tabular-nums">{number}</span>
+            </span>
+
+            <span className="mt-6 flex items-center gap-3 text-2xl font-medium tracking-[-0.03em] text-white sm:text-[28px]">
+              <Icon size={20} strokeWidth={1.7} />
+              {title}
+            </span>
+            <span className="mt-3 block max-w-md text-sm leading-[1.8] text-white/55">{description}</span>
+
+            <span className="mt-6 flex flex-wrap gap-2 pb-8">
+              {tags.map((tag) => (
+                <span key={tag} className="rounded-md border border-white/10 px-2.5 py-1.5 text-xs text-white/60">
+                  {tag}
+                </span>
+              ))}
+            </span>
+
+            <span className="mt-auto flex items-center justify-between border-t border-white/10 pt-5 text-sm font-medium text-white/80">
+              Try {title}
+              <span className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 transition-all duration-300 group-hover:border-white group-hover:bg-white group-hover:text-black">
+                <ArrowUpRight
+                  size={16}
+                  className="transition-transform duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+                />
+              </span>
+            </span>
+          </span>
+        </span>
+      </GlowCard>
+    </motion.div>
   );
 }
-
-/* ---------- Section ---------- */
 
 export default function StudyLensFeatures() {
   const reduceMotion = useReducedMotion();
@@ -239,55 +288,38 @@ export default function StudyLensFeatures() {
       />
 
       <div className="mx-auto max-w-6xl">
-        <header className="mb-16 flex flex-col justify-between gap-8 md:mb-24 lg:flex-row lg:items-end">
-          <Heading
-            text="Learning, brought together in one place."
-            reduceMotion={reduceMotion}
-          />
+        {/* Heading: each line rises out of a mask */}
+        <motion.header
+          initial={reduceMotion ? false : "hidden"}
+          whileInView="visible"
+          viewport={{ once: true, amount: 0.6 }}
+          transition={{ staggerChildren: 0.12 }}
+          className="mb-16 flex flex-col justify-between gap-8 md:mb-24 lg:flex-row lg:items-end"
+        >
+          <h2 className="text-[42px] font-medium leading-[1.06] tracking-[-0.05em] sm:text-6xl md:text-[68px]">
+            {["Learning, brought", "together in one place."].map((line) => (
+              <span key={line} className="block overflow-hidden pb-1">
+                <motion.span
+                  className="block"
+                  variants={{
+                    hidden: { y: "110%" },
+                    visible: { y: 0, transition: { duration: 0.9, ease } },
+                  }}
+                >
+                  {line}
+                </motion.span>
+              </span>
+            ))}
+          </h2>
           <p className="max-w-[320px] text-[15px] leading-[1.8] text-white/55">
-            Three thoughtfully designed tools to help you understand more,
-            stay organized and make every study session count.
+            Three thoughtfully designed tools to help you understand more, stay organized and make every study
+            session count.
           </p>
-        </header>
+        </motion.header>
 
-        <div className="mx-auto grid max-w-md gap-5 lg:max-w-none lg:grid-cols-3">
-          {FEATURES.map(({ title, description, icon: Icon, Preview, tags }, i) => (
-            <motion.article
-              key={title}
-              custom={i}
-              variants={card}
-              initial={reduceMotion ? "visible" : "hidden"}
-              whileInView="visible"
-              viewport={{ once: true, amount: 0.25 }}
-              className="h-full"
-            >
-              <GlowCard customSize>
-                <div className="flex flex-1 flex-col p-5 sm:p-6">
-                  <div className="h-[270px] rounded-xl border border-white/[0.09] bg-black p-3.5">
-                    <Preview />
-                  </div>
-
-                  <h3 className="mt-7 flex items-center gap-2.5 text-[22px] font-medium tracking-[-0.03em]">
-                    <Icon size={18} strokeWidth={1.7} />
-                    {title}
-                  </h3>
-                  <p className="mt-3 text-sm leading-[1.8] text-white/55">
-                    {description}
-                  </p>
-
-                  <p className="mt-auto flex flex-wrap gap-2 pt-6">
-                    {tags.map((tag) => (
-                      <span
-                        key={tag}
-                        className="rounded-md border border-white/10 px-2.5 py-1.5 text-xs text-white/60 transition-colors duration-300 group-hover:border-white/25 group-hover:text-white"
-                      >
-                        {tag}
-                      </span>
-                    ))}
-                  </p>
-                </div>
-              </GlowCard>
-            </motion.article>
+        <div className="grid gap-5 lg:grid-cols-6">
+          {FEATURES.map((feature, i) => (
+            <FeatureCard key={feature.title} feature={feature} index={i} reduceMotion={reduceMotion} />
           ))}
         </div>
 
