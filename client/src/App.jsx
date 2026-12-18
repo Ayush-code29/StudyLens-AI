@@ -1,5 +1,6 @@
 
 import React from "react";
+import { Routes, Route } from "react-router-dom";
 
 import StudyLensNavbar from "./components/layout/StudyLensNavbar";
 import InkOrbitHero from "./components/sections/InkOrbitHero";
@@ -7,7 +8,11 @@ import StudyLensFlashNetwork from "./components/sections/StudyLensFlashNetwork";
 import StudyLensFeatures from "./components/sections/StudyLensFeatures";
 import WhyStudyLens from "./components/sections/WhyStudyLens";
 import StudyLensPricing from "./components/sections/StudyLensPricing";
-const App = () => {
+import StudyLensFooter from "./components/sections/StudyLensFooter";
+
+import Login from "./pages/Login";
+
+const Home = () => {
   const scrollToFeatures = () => {
     document.getElementById("features")?.scrollIntoView({
       behavior: "smooth",
@@ -44,10 +49,28 @@ const App = () => {
 
       {/* Flash Network */}
       <StudyLensFlashNetwork />
+
+      {/* Features */}
       <StudyLensFeatures />
+
+      {/* Why StudyLens */}
       <WhyStudyLens />
+
+      {/* Pricing */}
       <StudyLensPricing />
+
+      {/* Footer */}
+      <StudyLensFooter />
     </main>
+  );
+};
+
+const App = () => {
+  return (
+    <Routes>
+      <Route path="/" element={<Home />} />
+      <Route path="/login" element={<Login />} />
+    </Routes>
   );
 };
 
