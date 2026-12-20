@@ -1,88 +1,160 @@
+
 import { assetRepository } from "../repositories/asset.repository.js";
-import { uploadPdf, deleteCloudinaryFile } from "./cloudinary.service.js";
+import {
+  uploadPdf as uploadPdfToCloudinary,
+  deleteCloudinaryFile,
+} from "./cloudinary.service.js";
 import { aiQueue } from "../config/ai.queue.js";
 import { httpError } from "../utils/http-error.js";
 
-const YOUTUBE_REGEX =
-  /^(https?:\/\/)?(www\.)?(youtube\.com\/(watch\?v=|shorts\/|embed\/)|youtu\.be\/)[\w-]{11}/;
+function extractYoutubeVideoId(value) {
+  try {
+    const url = new URL(value);
+    const hostname = url.hostname.replace(/^www\./, "");
+
+    let videoId = null;
+
+    if (hostname === "youtu.be") {
+      videoId = url.pathname.split("/").filter(Boolean)[0];
+    } else if (
+      hostname === "youtube.com" ||
+      hostname === "m.youtube.com" ||
+      hostname === "youtube-nocookie.com"
+    ) {
+      if (url.pathname === "/watch") {
+        videoId = url.searchParams.get("v");
+      } else {
+        const match = url.pathname.match(
+          /^\/(shorts|embed)\/([a-zA-Z0-9_-]{11})/
+        );
+
+        videoId = match?.[2] || null;
+      }
+    }
+
+    return /^[a-zA-Z0-9_-]{11}$/.test(videoId || "")
+      ? videoId
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 export const assetService = {
   async createYoutube(userId, url) {
-    if (!YOUTUBE_REGEX.test(url)) {
-      throw httpError(400, "Please provide a valid YouTube URL.");
+    const videoId = extractYoutubeVideoId(url);
+
+    if (!videoId) {
+      throw httpError(400, "Please provide a valid YouTube video URL.");
     }
+
+    const normalizedUrl = `https://www.youtube.com/watch?v=${videoId}`;
 
     const asset = await assetRepository.create({
       userId,
       type: "YOUTUBE_LECTURE",
       status: "QUEUED",
       title: "YouTube Lecture",
-      sourceUrl: url,
+      sourceUrl: normalizedUrl,
+      metadata: {
+        videoId,
+      },
     });
 
     try {
       await aiQueue.add(
         "youtube-processing",
-        { assetId: asset.id, userId, url },
-        { jobId: `youtube-${asset.id}` }
+        {
+          assetId: asset.id,
+          userId,
+          url: normalizedUrl,
+        },
+        {
+          jobId: `youtube-${asset.id}`,
+        }
       );
     } catch (error) {
       await assetRepository.update(asset.id, {
         status: "FAILED",
         errorMessage: "Unable to queue this lecture. Please try again.",
       });
-      throw httpError(503, "Lecture processing is temporarily unavailable.");
+
+      throw httpError(
+        503,
+        "Lecture processing is temporarily unavailable."
+      );
     }
 
     return asset;
   },
 
   async uploadPdf(userId, file) {
-    if (!file) throw httpError(400, "Please select a PDF file.");
+    if (!file) {
+      throw httpError(400, "Please select a PDF file.");
+    }
 
-    const uploaded = await uploadPdf(file.buffer, userId);
+    if (
+      file.mimetype !== "application/pdf" ||
+      !file.originalname.toLowerCase().endsWith(".pdf")
+    ) {
+      throw httpError(400, "Only PDF files are allowed.");
+    }
+
+    if (!file.buffer || file.size === 0) {
+      throw httpError(400, "The uploaded PDF is empty or invalid.");
+    }
+
+    const uploaded = await uploadPdfToCloudinary(file.buffer, userId);
+
+    let asset;
 
     try {
-      const asset = await assetRepository.create({
+      asset = await assetRepository.create({
         userId,
         type: "PDF_DOCUMENT",
         status: "QUEUED",
         title: file.originalname.slice(0, 255),
         storageUrl: uploaded.url,
         storagePublicId: uploaded.publicId,
-        mimeType: file.mimetype,
+        mimeType: "application/pdf",
         sizeBytes: BigInt(file.size),
       });
 
-      try {
-        await aiQueue.add(
-          "pdf-processing",
-          {
-            assetId: asset.id,
-            userId,
-            pdfUrl: uploaded.url,
-          },
-          { jobId: `pdf-${asset.id}` }
-        );
-      } catch (error) {
-        await assetRepository.update(asset.id, {
-          status: "FAILED",
-          errorMessage: "Unable to queue this PDF. Please try again.",
-        });
-        throw httpError(503, "PDF processing is temporarily unavailable.");
-      }
+      await aiQueue.add(
+        "pdf-processing",
+        {
+          assetId: asset.id,
+          userId,
+          pdfUrl: uploaded.url,
+        },
+        {
+          jobId: `pdf-${asset.id}`,
+        }
+      );
 
       return asset;
     } catch (error) {
+      if (asset) {
+        await assetRepository.update(asset.id, {
+          status: "FAILED",
+          errorMessage: "Unable to queue this PDF. Please try again.",
+        }).catch(() => {});
+      }
+
       await deleteCloudinaryFile(uploaded.publicId).catch(() => {});
-      throw error;
+
+      throw error.statusCode
+        ? error
+        : httpError(503, "PDF processing is temporarily unavailable.");
     }
   },
 
   async getAsset(userId, assetId) {
     const asset = await assetRepository.findOwned(assetId, userId);
 
-    if (!asset) throw httpError(404, "Study material not found.");
+    if (!asset) {
+      throw httpError(404, "Study material not found.");
+    }
 
     return asset;
   },
@@ -94,12 +166,23 @@ export const assetService = {
   async deleteAsset(userId, assetId) {
     const asset = await this.getAsset(userId, assetId);
 
-    if (asset.storagePublicId) {
-      await deleteCloudinaryFile(asset.storagePublicId).catch(() => {});
-    }
-
+    // Delete the database record first.
+    // Cloudinary cleanup is best-effort to avoid losing the asset record
+    // if the cloud provider is temporarily unavailable.
     await assetRepository.delete(asset.id);
 
-    return { message: "Study material deleted successfully." };
+    if (asset.storagePublicId) {
+      await deleteCloudinaryFile(asset.storagePublicId).catch((error) => {
+        console.error(
+          "[Cloudinary] Asset cleanup failed:",
+          asset.storagePublicId,
+          error.message
+        );
+      });
+    }
+
+    return {
+      message: "Study material deleted successfully.",
+    };
   },
 };
