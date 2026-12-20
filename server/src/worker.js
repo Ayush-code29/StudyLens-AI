@@ -1,16 +1,33 @@
+
 import { emailWorker } from "./workers/email.worker.js";
+import { aiWorker } from "./workers/ai.worker.js";
 
 import { prisma } from "./config/db.js";
 import { redis } from "./config/redis.js";
-import { emailQueue } from "./config/email.queue.js";
 
-console.log("StudyLens email worker started");
+import { emailQueue } from "./config/email.queue.js";
+import { aiQueue } from "./config/ai.queue.js";
+
+console.log("StudyLens workers started");
+
+let shuttingDown = false;
 
 async function shutdown(signal) {
-  console.log(`${signal}: shutting down worker`);
+  if (shuttingDown) return;
 
-  await emailWorker.close();
-  await emailQueue.close();
+  shuttingDown = true;
+
+  console.log(`${signal}: shutting down workers`);
+
+  await Promise.all([
+    emailWorker.close(),
+    aiWorker.close()
+  ]);
+
+  await Promise.all([
+    emailQueue.close(),
+    aiQueue.close()
+  ]);
 
   await redis.quit();
   await prisma.$disconnect();

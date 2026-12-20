@@ -12,17 +12,68 @@ enum UserRole {
   ADMIN
 }
 
-model User {
-  id              String         @id @default(uuid()) @db.Uuid
-  username        String         @unique @db.VarChar(24)
-  email           String         @unique @db.VarChar(254)
-  passwordHash    String         @map("password_hash") @db.VarChar(255)
-  role            UserRole       @default(USER)
-  emailVerifiedAt DateTime       @map("email_verified_at")
-  createdAt       DateTime       @default(now()) @map("created_at")
-  updatedAt       DateTime       @updatedAt @map("updated_at")
+enum SubscriptionPlan {
+  FREE
+  PRO_MONTHLY
+  PRO_LIFETIME
+}
 
-  refreshTokens   RefreshToken[]
+enum SubscriptionStatus {
+  ACTIVE
+  EXPIRED
+  CANCELLED
+  PENDING
+}
+
+enum PaymentStatus {
+  CREATED
+  AUTHORIZED
+  CAPTURED
+  FAILED
+  REFUNDED
+}
+
+enum AssetType {
+  YOUTUBE_LECTURE
+  PDF_DOCUMENT
+  TOPIC_NOTES
+}
+
+enum ProcessingStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum ChatRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+enum UsageFeature {
+  STUDY_AI
+  YOUTUBE_LECTURE
+  PDF_AI
+}
+
+model User {
+  id              String   @id @default(uuid()) @db.Uuid
+  username        String   @unique @db.VarChar(24)
+  email           String   @unique @db.VarChar(254)
+  passwordHash    String   @map("password_hash") @db.VarChar(255)
+  role            UserRole @default(USER)
+  emailVerifiedAt DateTime @map("email_verified_at")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  refreshTokens RefreshToken[]
+  subscription  Subscription?
+  payments      Payment[]
+  assets        StudyAsset[]
+  conversations ChatConversation[]
+  usageCounters UsageCounter[]
 
   @@index([createdAt])
   @@map("users")
@@ -41,4 +92,132 @@ model RefreshToken {
   @@index([userId, revokedAt])
   @@index([expiresAt])
   @@map("refresh_tokens")
+}
+
+model Subscription {
+  id                     String             @id @default(uuid()) @db.Uuid
+  userId                 String             @unique @map("user_id") @db.Uuid
+  plan                   SubscriptionPlan   @default(FREE)
+  status                 SubscriptionStatus @default(ACTIVE)
+  startedAt              DateTime           @default(now()) @map("started_at")
+  currentPeriodStart     DateTime?          @map("current_period_start")
+  currentPeriodEnd       DateTime?          @map("current_period_end")
+  cancelledAt            DateTime?          @map("cancelled_at")
+  razorpaySubscriptionId String?            @unique @map("razorpay_subscription_id")
+  createdAt              DateTime           @default(now()) @map("created_at")
+  updatedAt              DateTime           @updatedAt @map("updated_at")
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  payments Payment[]
+
+  @@index([plan, status])
+  @@map("subscriptions")
+}
+
+model Payment {
+  id                String           @id @default(uuid()) @db.Uuid
+  userId            String           @map("user_id") @db.Uuid
+  subscriptionId    String?          @map("subscription_id") @db.Uuid
+  plan              SubscriptionPlan
+  status            PaymentStatus    @default(CREATED)
+  amount            Int
+  currency          String           @default("INR") @db.VarChar(3)
+  razorpayOrderId   String           @unique @map("razorpay_order_id")
+  razorpayPaymentId String?          @unique @map("razorpay_payment_id")
+  receipt           String?          @unique
+  failureReason     String?          @map("failure_reason")
+  paidAt            DateTime?        @map("paid_at")
+  createdAt         DateTime         @default(now()) @map("created_at")
+  updatedAt         DateTime         @updatedAt @map("updated_at")
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([status])
+  @@map("payments")
+}
+
+model WebhookEvent {
+  id              String    @id @default(uuid()) @db.Uuid
+  providerEventId String    @unique @map("provider_event_id")
+  eventType       String    @map("event_type")
+  payload         Json
+  processedAt     DateTime? @map("processed_at")
+  processingError String?   @map("processing_error")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  @@index([eventType, createdAt])
+  @@map("webhook_events")
+}
+
+model StudyAsset {
+  id              String           @id @default(uuid()) @db.Uuid
+  userId          String           @map("user_id") @db.Uuid
+  type            AssetType
+  status          ProcessingStatus @default(QUEUED)
+  title           String           @db.VarChar(255)
+  sourceUrl       String?          @map("source_url") @db.Text
+  storageUrl      String?          @map("storage_url") @db.Text
+  storagePublicId String?          @map("storage_public_id")
+  mimeType        String?          @map("mime_type")
+  sizeBytes       BigInt?          @map("size_bytes")
+  extractedText   String?          @map("extracted_text") @db.Text
+  summary         String?          @db.Text
+  metadata        Json?
+  errorMessage    String?          @map("error_message") @db.Text
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+
+  user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversations ChatConversation[]
+
+  @@index([userId, createdAt])
+  @@index([userId, type, status])
+  @@map("study_assets")
+}
+
+model ChatConversation {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  assetId   String?  @map("asset_id") @db.Uuid
+  title     String   @default("New conversation") @db.VarChar(255)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  asset    StudyAsset?   @relation(fields: [assetId], references: [id], onDelete: SetNull)
+  messages ChatMessage[]
+
+  @@index([userId, updatedAt])
+  @@map("chat_conversations")
+}
+
+model ChatMessage {
+  id             String   @id @default(uuid()) @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  role           ChatRole
+  content        String   @db.Text
+  metadata       Json?
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  conversation ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@map("chat_messages")
+}
+
+model UsageCounter {
+  id          String       @id @default(uuid()) @db.Uuid
+  userId      String       @map("user_id") @db.Uuid
+  feature     UsageFeature
+  periodStart DateTime     @map("period_start") @db.Date
+  count       Int          @default(0)
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, feature, periodStart])
+  @@index([userId, periodStart])
+  @@map("usage_counters")
 }
