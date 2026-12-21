@@ -1,8 +1,10 @@
 import { Router } from "express";
-import { authenticate } from "../middlewares/auth.middleware.js";
-import { requireFeature } from "../services/usage.service.js";
+
+import { requireAuth } from "../middlewares/auth.middleware.js";
+import { requireFeature } from "../middlewares/entitlement.middleware.js";
 import { validate } from "../middlewares/validate.middleware.js";
 import { asyncHandler } from "../utils/async-handler.js";
+
 import {
   askStudyAI,
   askAboutAsset,
@@ -10,22 +12,24 @@ import {
   getConversation,
   deleteConversation,
 } from "../controllers/chat.controller.js";
+
 import { chatSchema } from "../validators/chat.validator.js";
 
 const router = Router();
 
-router.use(authenticate);
+router.use(requireAuth);
 
 router.post(
   "/study",
-  requireFeature("STUDY_AI"),
   validate(chatSchema),
+  requireFeature("STUDY_AI"),
   asyncHandler(askStudyAI)
 );
 
+// Asset chat entitlement is checked based on the asset's type
+// in the service layer, rather than assuming every asset is a PDF.
 router.post(
   "/assets/:assetId",
-  requireFeature("PDF_AI"),
   validate(chatSchema),
   asyncHandler(askAboutAsset)
 );

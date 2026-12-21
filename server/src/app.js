@@ -1,4 +1,3 @@
-
 import express from "express";
 import helmet from "helmet";
 import cors from "cors";
@@ -6,16 +5,17 @@ import cookieParser from "cookie-parser";
 
 import routes from "./routes/index.js";
 import { env } from "./config/env.js";
+
 import { handleUploadError } from "./middlewares/upload.middleware.js";
-import { notFound } from "./middlewares/not-found.middleware.js";
-import { errorHandler } from "./middlewares/error.middleware.js";
+import { notFoundMiddleware } from "./middlewares/not-found.middleware.js";
+import { errorMiddleware } from "./middlewares/error.middleware.js";
 
 const app = express();
 
 app.disable("x-powered-by");
 
-if (env.TRUST_PROXY) {
-  app.set("trust proxy", 1);
+if (env.TRUST_PROXY > 0) {
+  app.set("trust proxy", env.TRUST_PROXY);
 }
 
 app.use(helmet());
@@ -41,9 +41,9 @@ app.get("/", (req, res) => {
 
 app.use("/api/v1", routes);
 
-// Error handling must be after routes.
+// Error handling must be after all routes.
 app.use(handleUploadError);
-app.use(notFound);
-app.use(errorHandler);
+app.use(notFoundMiddleware);
+app.use(errorMiddleware);
 
 export default app;

@@ -1,5 +1,4 @@
-
-import { app } from "./app.js";
+import app from "./app.js";
 
 import { env } from "./config/env.js";
 import { prisma } from "./config/db.js";
@@ -13,12 +12,17 @@ let shuttingDown = false;
 
 async function start() {
   await prisma.$connect();
+  console.log("Database connected.");
+
   await redis.ping();
+  console.log("Redis connected.");
 
   await Promise.all([
     emailQueue.waitUntilReady(),
-    aiQueue.waitUntilReady()
+    aiQueue.waitUntilReady(),
   ]);
+
+  console.log("BullMQ queues ready.");
 
   server = app.listen(env.PORT, () => {
     console.log(
@@ -31,31 +35,46 @@ async function shutdown(signal) {
   if (shuttingDown) return;
 
   shuttingDown = true;
+  console.log(`${signal}: shutting down API...`);
 
-  console.log(`${signal}: shutting down API`);
+  try {
+    if (server) {
+      await new Promise((resolve, reject) => {
+        server.close((error) => {
+          if (error) reject(error);
+          else resolve();
+        });
+      });
+    }
 
-  if (server) {
-    await new Promise(resolve => server.close(resolve));
+    await Promise.all([
+      emailQueue.close(),
+      aiQueue.close(),
+    ]);
+
+    await redis.quit();
+    await prisma.$disconnect();
+
+    console.log("API shutdown completed.");
+    process.exit(0);
+  } catch (error) {
+    console.error("Shutdown error:", error);
+    process.exit(1);
   }
-
-  await Promise.all([
-    emailQueue.close(),
-    aiQueue.close()
-  ]);
-
-  await redis.quit();
-  await prisma.$disconnect();
-
-  process.exit(0);
 }
 
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 
-start().catch(async error => {
+start().catch(async (error) => {
   console.error("API startup failed:", error);
 
-  await prisma.$disconnect();
+  await Promise.allSettled([
+    emailQueue.close(),
+    aiQueue.close(),
+    redis.quit(),
+    prisma.$disconnect(),
+  ]);
 
   process.exit(1);
 });

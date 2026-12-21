@@ -1,8 +1,10 @@
 import { ApiError } from "../utils/api-error.js";
 
-export function validate(schema) {
+export function validate(schema, source = "body") {
   return (req, res, next) => {
-    const parsed = schema.safeParse(req.body);
+    const input = req[source];
+
+    const parsed = schema.safeParse(input);
 
     if (!parsed.success) {
       return next(
@@ -14,7 +16,8 @@ export function validate(schema) {
       );
     }
 
-    req.validatedBody = parsed.data;
+    req[`validated${source[0].toUpperCase()}${source.slice(1)}`] =
+      parsed.data;
 
     next();
   };

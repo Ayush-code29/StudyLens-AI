@@ -1,9 +1,12 @@
 import { Router } from "express";
-import { authenticate } from "../middlewares/auth.middleware.js";
-import { requireFeature } from "../services/usage.service.js";
+
+import { requireAuth } from "../middlewares/auth.middleware.js";
+import { requireFeature } from "../middlewares/entitlement.middleware.js";
 import { validate } from "../middlewares/validate.middleware.js";
 import { asyncHandler } from "../utils/async-handler.js";
+
 import { pdfUpload } from "../config/multer.js";
+
 import {
   createYoutubeAsset,
   uploadPdf,
@@ -11,6 +14,7 @@ import {
   getAsset,
   deleteAsset,
 } from "../controllers/asset.controller.js";
+
 import {
   youtubeSchema,
   assetQuerySchema,
@@ -18,12 +22,12 @@ import {
 
 const router = Router();
 
-router.use(authenticate);
+router.use(requireAuth);
 
 router.post(
   "/youtube",
-  requireFeature("YOUTUBE_LECTURE"),
   validate(youtubeSchema),
+  requireFeature("YOUTUBE_LECTURE"),
   asyncHandler(createYoutubeAsset)
 );
 
@@ -36,7 +40,7 @@ router.post(
 
 router.get(
   "/",
-  validate(assetQuerySchema),
+  validate(assetQuerySchema, "query"),
   asyncHandler(listAssets)
 );
 

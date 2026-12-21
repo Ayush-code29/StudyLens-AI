@@ -1,4 +1,3 @@
-
 import { emailWorker } from "./workers/email.worker.js";
 import { aiWorker } from "./workers/ai.worker.js";
 
@@ -8,7 +7,7 @@ import { redis } from "./config/redis.js";
 import { emailQueue } from "./config/email.queue.js";
 import { aiQueue } from "./config/ai.queue.js";
 
-console.log("StudyLens workers started");
+console.log("StudyLens workers started.");
 
 let shuttingDown = false;
 
@@ -16,23 +15,28 @@ async function shutdown(signal) {
   if (shuttingDown) return;
 
   shuttingDown = true;
+  console.log(`${signal}: shutting down workers...`);
 
-  console.log(`${signal}: shutting down workers`);
+  try {
+    await Promise.all([
+      emailWorker.close(),
+      aiWorker.close(),
+    ]);
 
-  await Promise.all([
-    emailWorker.close(),
-    aiWorker.close()
-  ]);
+    await Promise.all([
+      emailQueue.close(),
+      aiQueue.close(),
+    ]);
 
-  await Promise.all([
-    emailQueue.close(),
-    aiQueue.close()
-  ]);
+    await redis.quit();
+    await prisma.$disconnect();
 
-  await redis.quit();
-  await prisma.$disconnect();
-
-  process.exit(0);
+    console.log("Workers shutdown completed.");
+    process.exit(0);
+  } catch (error) {
+    console.error("Worker shutdown error:", error);
+    process.exit(1);
+  }
 }
 
 process.on("SIGINT", () => shutdown("SIGINT"));

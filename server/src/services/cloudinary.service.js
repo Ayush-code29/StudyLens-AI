@@ -1,17 +1,15 @@
-
 import { Readable } from "node:stream";
 import { randomUUID } from "node:crypto";
 
-import {cloudinary} from "../config/cloudinary.js";
-import { assertCloudinaryConfigured } from "../config/env.js";
+import { getCloudinary } from "../config/cloudinary.js";
 import { httpError } from "../utils/http-error.js";
 
 export function uploadPdf(buffer, userId) {
-  assertCloudinaryConfigured();
-
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
     throw httpError(400, "Invalid PDF file.");
   }
+
+  const cloudinary = getCloudinary();
 
   return new Promise((resolve, reject) => {
     const publicId = `${userId}/${randomUUID()}`;
@@ -34,7 +32,9 @@ export function uploadPdf(buffer, userId) {
         }
 
         if (!result) {
-          return reject(httpError(502, "Cloudinary returned no upload result."));
+          return reject(
+            httpError(502, "Cloudinary returned no upload result.")
+          );
         }
 
         resolve({
@@ -46,6 +46,10 @@ export function uploadPdf(buffer, userId) {
       }
     );
 
+    uploadStream.on("error", () => {
+      reject(httpError(502, "PDF upload stream failed."));
+    });
+
     Readable.from(buffer).pipe(uploadStream);
   });
 }
@@ -53,12 +57,10 @@ export function uploadPdf(buffer, userId) {
 export async function deleteCloudinaryFile(publicId) {
   if (!publicId) return null;
 
-  assertCloudinaryConfigured();
+  const cloudinary = getCloudinary();
 
-  const result = await cloudinary.uploader.destroy(publicId, {
+  return cloudinary.uploader.destroy(publicId, {
     resource_type: "raw",
     invalidate: true,
   });
-
-  return result;
 }

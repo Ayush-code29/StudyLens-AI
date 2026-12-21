@@ -1,4 +1,4 @@
-import prisma from "../config/db.js";
+import { prisma } from "../config/db.js";
 import { chatRepository } from "../repositories/chat.repository.js";
 import { assetRepository } from "../repositories/asset.repository.js";
 import { aiService } from "./ai.service.js";

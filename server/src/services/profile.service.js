@@ -1,4 +1,4 @@
-import prisma from "../config/db.js";
+import { prisma } from "../config/db.js";
 import { httpError } from "../utils/http-error.js";
 
 export const profileService = {
@@ -22,7 +22,9 @@ export const profileService = {
       },
     });
 
-    if (!user) throw httpError(404, "User not found.");
+    if (!user) {
+      throw httpError(404, "User not found.");
+    }
 
     return user;
   },
@@ -38,7 +40,9 @@ export const profileService = {
       select: { id: true },
     });
 
-    if (existing) throw httpError(409, "Username is already taken.");
+    if (existing) {
+      throw httpError(409, "Username is already taken.");
+    }
 
     return prisma.user.update({
       where: { id: userId },

@@ -1,8 +1,9 @@
-
 import { Worker } from "bullmq";
 
-import { aiQueue } from "../config/ai.queue.js";
-import prisma from "../config/db.js";
+import { bullRedisConnection } from "../config/redis-options.js";
+import { AI_QUEUE_NAME } from "../config/ai.queue.js";
+
+import { prisma } from "../config/db.js";
 import { aiService } from "../services/ai.service.js";
 
 async function processJob(job) {
@@ -40,7 +41,9 @@ async function processJob(job) {
           !result.transcript.trim() ||
           !result.summary.trim()
         ) {
-          throw new Error("AI service returned incomplete YouTube results.");
+          throw new Error(
+            "AI service returned incomplete YouTube results."
+          );
         }
 
         break;
@@ -58,17 +61,23 @@ async function processJob(job) {
           !result.extractedText.trim() ||
           !result.summary.trim()
         ) {
-          throw new Error("AI service returned incomplete PDF results.");
+          throw new Error(
+            "AI service returned incomplete PDF results."
+          );
         }
 
         const pageCount = Number(result.metadata?.pageCount);
 
         if (!Number.isInteger(pageCount) || pageCount < 1) {
-          throw new Error("AI service returned an invalid PDF page count.");
+          throw new Error(
+            "AI service returned an invalid PDF page count."
+          );
         }
 
         if (pageCount > 100) {
-          throw new Error("PDF cannot contain more than 100 pages.");
+          throw new Error(
+            "PDF cannot contain more than 100 pages."
+          );
         }
 
         break;
@@ -97,7 +106,8 @@ async function processJob(job) {
     };
   } catch (error) {
     const maxAttempts = job.opts.attempts || 1;
-    const isLastAttempt = job.attemptsMade + 1 >= maxAttempts;
+    const isLastAttempt =
+      job.attemptsMade + 1 >= maxAttempts;
 
     if (isLastAttempt) {
       await prisma.studyAsset.update({
@@ -120,11 +130,11 @@ async function processJob(job) {
   }
 }
 
-const aiWorker = new Worker(
-  "studylens-ai",
+export const aiWorker = new Worker(
+  AI_QUEUE_NAME,
   processJob,
   {
-    connection: aiQueue.opts.connection,
+    connection: bullRedisConnection,
     concurrency: 3,
   }
 );
@@ -143,5 +153,3 @@ aiWorker.on("failed", (job, error) => {
 aiWorker.on("error", (error) => {
   console.error("[AI Worker] Worker error:", error);
 });
-
-export default aiWorker;
