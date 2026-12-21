@@ -1,4 +1,5 @@
 
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import (
@@ -9,7 +10,6 @@ from fastapi import (
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from app.core.config import settings
 from app.core.security import verify_internal_api_key
 from app.core.storage import initialize_storage, get_asset
 
@@ -25,6 +25,22 @@ from app.services.youtube_service import (
     generate_video_notes,
 )
 
+
+# --------------------------------------------------
+# LOGGING
+# --------------------------------------------------
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
+
+logger = logging.getLogger("studylens.ai")
+
+
+# --------------------------------------------------
+# REQUEST MODELS
+# --------------------------------------------------
 
 class HistoryMessage(BaseModel):
     role: str = "user"
@@ -60,11 +76,26 @@ class NotesRequest(BaseModel):
     pageBatchSize: int | None = Field(default=None, ge=1, le=15)
 
 
+# --------------------------------------------------
+# APPLICATION LIFECYCLE
+# --------------------------------------------------
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    logger.info("Initializing StudyLens AI storage...")
+
     initialize_storage()
+
+    logger.info("StudyLens AI storage initialized successfully.")
+
     yield
 
+    logger.info("StudyLens AI service shutting down.")
+
+
+# --------------------------------------------------
+# FASTAPI APPLICATION
+# --------------------------------------------------
 
 app = FastAPI(
     title="StudyLens AI Service",
@@ -74,6 +105,10 @@ app = FastAPI(
 )
 
 
+# --------------------------------------------------
+# HEALTH CHECK
+# --------------------------------------------------
+
 @app.get("/health")
 async def health():
     return {
@@ -82,11 +117,17 @@ async def health():
     }
 
 
+# --------------------------------------------------
+# STUDY AI
+# --------------------------------------------------
+
 @app.post(
     "/api/v1/study/chat",
     dependencies=[Depends(verify_internal_api_key)],
 )
 async def study_chat(request: StudyChatRequest):
+    logger.info("Study AI request received.")
+
     try:
         result = await run_in_threadpool(
             ask_study_ai,
@@ -95,23 +136,33 @@ async def study_chat(request: StudyChatRequest):
             request.language,
         )
 
+        logger.info("Study AI response generated successfully.")
+
         return {
             "success": True,
             **result,
         }
 
     except Exception as error:
+        logger.exception("Study AI generation failed.")
+
         raise HTTPException(
             status_code=502,
             detail="Study AI could not generate a response.",
         ) from error
 
 
+# --------------------------------------------------
+# PDF PROCESSING
+# --------------------------------------------------
+
 @app.post(
     "/api/v1/pdf/process",
     dependencies=[Depends(verify_internal_api_key)],
 )
 async def pdf_process(request: PdfProcessRequest):
+    logger.info("PDF processing started: %s", request.assetId)
+
     try:
         result = await run_in_threadpool(
             process_pdf,
@@ -119,29 +170,41 @@ async def pdf_process(request: PdfProcessRequest):
             request.pdfUrl,
         )
 
+        logger.info("PDF processing completed: %s", request.assetId)
+
         return {
             "success": True,
             **result,
         }
 
     except ValueError as error:
+        logger.warning("PDF validation failed: %s", error)
+
         raise HTTPException(
             status_code=422,
             detail=str(error),
         ) from error
 
     except Exception as error:
+        logger.exception("PDF processing failed: %s", request.assetId)
+
         raise HTTPException(
             status_code=502,
             detail="PDF processing failed.",
         ) from error
 
 
+# --------------------------------------------------
+# YOUTUBE PROCESSING
+# --------------------------------------------------
+
 @app.post(
     "/api/v1/youtube/process",
     dependencies=[Depends(verify_internal_api_key)],
 )
 async def youtube_process(request: YoutubeProcessRequest):
+    logger.info("YouTube processing started: %s", request.assetId)
+
     try:
         result = await run_in_threadpool(
             process_youtube,
@@ -149,29 +212,41 @@ async def youtube_process(request: YoutubeProcessRequest):
             request.url,
         )
 
+        logger.info("YouTube processing completed: %s", request.assetId)
+
         return {
             "success": True,
             **result,
         }
 
     except ValueError as error:
+        logger.warning("YouTube validation failed: %s", error)
+
         raise HTTPException(
             status_code=422,
             detail=str(error),
         ) from error
 
     except Exception as error:
+        logger.exception("YouTube processing failed: %s", request.assetId)
+
         raise HTTPException(
             status_code=502,
             detail="YouTube processing failed.",
         ) from error
 
 
+# --------------------------------------------------
+# ASSET CHAT (PDF + YOUTUBE)
+# --------------------------------------------------
+
 @app.post(
     "/api/v1/assets/chat",
     dependencies=[Depends(verify_internal_api_key)],
 )
 async def asset_chat(request: AssetChatRequest):
+    logger.info("Asset chat request received: %s", request.assetId)
+
     try:
         asset = get_asset(request.assetId)
 
@@ -217,17 +292,25 @@ async def asset_chat(request: AssetChatRequest):
         raise
 
     except ValueError as error:
+        logger.warning("Asset chat validation failed: %s", error)
+
         raise HTTPException(
             status_code=404,
             detail=str(error),
         ) from error
 
     except Exception as error:
+        logger.exception("Asset chat failed: %s", request.assetId)
+
         raise HTTPException(
             status_code=502,
             detail="Could not answer the asset question.",
         ) from error
 
+
+# --------------------------------------------------
+# ASSET NOTES + CONTINUATION
+# --------------------------------------------------
 
 @app.post(
     "/api/v1/assets/notes",
@@ -238,6 +321,8 @@ async def asset_chat(request: AssetChatRequest):
     dependencies=[Depends(verify_internal_api_key)],
 )
 async def continue_asset_notes(request: NotesRequest):
+    logger.info("Asset notes requested: %s", request.assetId)
+
     try:
         asset = get_asset(request.assetId)
 
@@ -279,12 +364,16 @@ async def continue_asset_notes(request: NotesRequest):
         raise
 
     except ValueError as error:
+        logger.warning("Notes generation validation failed: %s", error)
+
         raise HTTPException(
             status_code=400,
             detail=str(error),
         ) from error
 
     except Exception as error:
+        logger.exception("Asset notes generation failed: %s", request.assetId)
+
         raise HTTPException(
             status_code=502,
             detail="Could not generate study notes.",
