@@ -9,7 +9,7 @@ import StudyLensFeatures from "./components/sections/StudyLensFeatures";
 import WhyStudyLens from "./components/sections/WhyStudyLens";
 import StudyLensPricing from "./components/sections/StudyLensPricing";
 import StudyLensFooter from "./components/sections/StudyLensFooter";
-
+import AIWorkspacePage from "./pages/AIWorkspacePage";
 import Login from "./pages/Login";
 
 const Home = () => {
@@ -70,6 +70,7 @@ const App = () => {
     <Routes>
       <Route path="/" element={<Home />} />
       <Route path="/login" element={<Login />} />
+      <Route path="/ai" element={<AIWorkspacePage />} />
     </Routes>
   );
 };

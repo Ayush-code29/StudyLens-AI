@@ -1,0 +1,226 @@
+import { useEffect, useRef, useState } from "react";
+import { motion, useReducedMotion } from "framer-motion";
+import { ArrowUpRight, BookOpen, FileText } from "lucide-react";
+
+import AIHeader from "./AIHeader";
+import AISidebar from "./AISidebar";
+import AIChat from "./AIChat";
+import AIComposer from "./AIComposer";
+import { YouTubeIcon } from "./AIModeSelector";
+
+const ease = [0.22, 1, 0.36, 1];
+
+const welcomeContent = {
+  study: {
+    icon: BookOpen,
+    title: "What would you like to learn?",
+    description: "Ask anything. Understand complex concepts, explore new topics, and learn at your own pace.",
+    suggestions: [
+      "Explain DSA from basics",
+      "How does the JavaScript event loop work?",
+      "Teach me system design",
+      "Explain machine learning",
+    ],
+  },
+  pdf: {
+    icon: FileText,
+    title: "Understand your documents",
+    description: "Attach a PDF and let StudyLens help you understand, summarize, and explore its contents.",
+    suggestions: [
+      "Summarize my document",
+      "Explain important concepts",
+      "Generate questions from my PDF",
+      "Create revision notes",
+    ],
+  },
+  youtube: {
+    icon: YouTubeIcon,
+    title: "Learn from any lecture",
+    description: "Add a YouTube lecture link and turn lengthy videos into understandable learning material.",
+    suggestions: [
+      "Summarize this lecture",
+      "Explain the difficult topics",
+      "Generate notes from this lecture",
+      "Create questions from this video",
+    ],
+  },
+};
+
+let counter = 0;
+const uid = () => `${Date.now()}-${counter++}`;
+const createChat = (mode) => ({ id: uid(), mode, title: "New chat", messages: [], source: null });
+
+/**
+ * Connect your AI here. It receives the mode, the conversation so far and the
+ * attached source ({ type: "pdf", file } or { type: "youtube", url }), and must
+ * return the assistant's reply as a Markdown string.
+ * Right now it returns a demo reply so you can test the interface.
+ */
+async function getAIReply({ mode, messages, source }) {
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  const last = messages[messages.length - 1].content;
+  return `**Demo reply.** You asked: “${last}”\n\nThis conversation is in **${mode}** mode${
+    source ? ` with *${source.name}*` : ""
+  }. Connect your AI service in \`getAIReply\` (AIWorkspace.jsx) to get real answers here.`;
+}
+
+export default function AIWorkspace() {
+  const reduceMotion = useReducedMotion();
+  const [chats, setChats] = useState(() => [createChat("study")]);
+  const [activeId, setActiveId] = useState(() => chats[0].id);
+  const [input, setInput] = useState("");
+  const [thinking, setThinking] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(() => typeof window !== "undefined" && window.innerWidth >= 1024);
+  const endRef = useRef(null);
+
+  const active = chats.find((chat) => chat.id === activeId) ?? chats[0];
+  const welcome = welcomeContent[active.mode];
+  const needsSource = active.mode !== "study" && !active.source;
+  const closeOnMobile = () => window.innerWidth < 1024 && setSidebarOpen(false);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "end" });
+  }, [active.messages.length, thinking, reduceMotion]);
+
+  const updateChat = (id, change) =>
+    setChats((previous) => previous.map((chat) => (chat.id === id ? { ...chat, ...change(chat) } : chat)));
+
+  const select = (id) => {
+    setActiveId(id);
+    setInput("");
+    closeOnMobile();
+  };
+
+  /* Switching mode opens your latest chat in that mode, or starts one */
+  const changeMode = (mode) => {
+    if (mode === active.mode) return;
+    const existing = chats.find((chat) => chat.mode === mode);
+    if (existing) return select(existing.id);
+    const fresh = createChat(mode);
+    setChats((previous) => [fresh, ...previous]);
+    select(fresh.id);
+  };
+
+  const newChat = () => {
+    if (active.messages.length === 0 && !active.source) return closeOnMobile();
+    const fresh = createChat(active.mode);
+    setChats((previous) => [fresh, ...previous]);
+    select(fresh.id);
+  };
+
+  const send = async (text) => {
+    const content = (typeof text === "string" ? text : input).trim();
+    if (!content || thinking || needsSource) return;
+
+    const chatId = active.id;
+    const userMessage = { id: uid(), role: "user", content };
+    const history = [...active.messages, userMessage];
+
+    updateChat(chatId, (chat) => ({
+      messages: history,
+      title: chat.messages.length === 0 ? (content.length > 38 ? `${content.slice(0, 38)}…` : content) : chat.title,
+    }));
+    setInput("");
+    setThinking(true);
+
+    try {
+      const reply = await getAIReply({ mode: active.mode, messages: history, source: active.source });
+      updateChat(chatId, (chat) => ({ messages: [...chat.messages, { id: uid(), role: "assistant", content: reply }] }));
+    } catch {
+      updateChat(chatId, (chat) => ({
+        messages: [...chat.messages, { id: uid(), role: "assistant", error: true, content: "Something went wrong. Please try again." }],
+      }));
+    } finally {
+      setThinking(false);
+    }
+  };
+
+  const Icon = welcome.icon;
+
+  return (
+    <div className="flex h-dvh w-full overflow-hidden bg-[#0A0A0A] text-[#EEEEEE]">
+      <AISidebar
+        open={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+        onNewChat={newChat}
+        chats={chats}
+        activeId={active.id}
+        onSelect={select}
+      />
+
+      <main className="relative flex min-w-0 flex-1 flex-col">
+        <AIHeader
+          onToggleSidebar={() => setSidebarOpen((open) => !open)}
+          onNewChat={newChat}
+          mode={active.mode}
+          onModeChange={changeMode}
+        />
+
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          {active.messages.length === 0 ? (
+            <motion.div
+              key={active.mode}
+              initial={reduceMotion ? false : { opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.5, ease }}
+              className="relative flex flex-1 flex-col items-center justify-center px-5 py-12"
+            >
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 h-72"
+                style={{ background: "radial-gradient(50% 100% at 50% 0%, rgba(255,255,255,0.06), transparent)" }}
+              />
+
+              <div className="relative flex h-14 w-14 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04]">
+                <Icon size={24} strokeWidth={1.5} />
+              </div>
+
+              <h2 className="relative mt-7 max-w-2xl text-center text-3xl font-medium tracking-[-0.03em] sm:text-4xl">
+                {welcome.title}
+              </h2>
+              <p className="relative mt-3 max-w-md text-center text-[15px] leading-7 text-white/50">{welcome.description}</p>
+
+              <div className="relative mt-10 grid w-full max-w-2xl gap-3 sm:grid-cols-2">
+                {welcome.suggestions.map((suggestion, i) => (
+                  <motion.button
+                    key={suggestion}
+                    type="button"
+                    disabled={needsSource || thinking}
+                    onClick={() => send(suggestion)}
+                    initial={reduceMotion ? false : { opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.45, delay: 0.1 + i * 0.07, ease }}
+                    className="group flex items-center justify-between gap-3 rounded-xl border border-white/[0.09] bg-white/[0.02] px-4 py-3.5 text-left text-sm text-white/65 outline-none transition hover:border-white/25 hover:bg-white/[0.05] hover:text-white focus-visible:ring-2 focus-visible:ring-white/60 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-white/[0.09] disabled:hover:bg-white/[0.02] disabled:hover:text-white/65"
+                  >
+                    {suggestion}
+                    <ArrowUpRight size={15} className="shrink-0 opacity-0 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-70 group-disabled:hidden" />
+                  </motion.button>
+                ))}
+              </div>
+
+              {needsSource && (
+                <p className="relative mt-6 text-sm text-white/40">
+                  {active.mode === "pdf" ? "Attach a PDF below to begin." : "Add a YouTube link below to begin."}
+                </p>
+              )}
+            </motion.div>
+          ) : (
+            <AIChat messages={active.messages} thinking={thinking} />
+          )}
+
+          <div ref={endRef} />
+        </div>
+
+        <AIComposer
+          value={input}
+          onChange={setInput}
+          onSend={send}
+          mode={active.mode}
+          source={active.source}
+          onSourceChange={(source) => updateChat(active.id, () => ({ source }))}
+          disabled={thinking}
+        />
+      </main>
+    </div>
+  );
+}
