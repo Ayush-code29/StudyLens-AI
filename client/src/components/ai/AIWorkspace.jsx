@@ -7,6 +7,7 @@ import AISidebar from "./AISidebar";
 import AIChat from "./AIChat";
 import AIComposer from "./AIComposer";
 import { YouTubeIcon } from "./AIModeSelector";
+import { api } from "../../lib/api";
 
 const ease = [0.22, 1, 0.36, 1];
 
@@ -50,18 +51,29 @@ let counter = 0;
 const uid = () => `${Date.now()}-${counter++}`;
 const createChat = (mode) => ({ id: uid(), mode, title: "New chat", messages: [], source: null });
 
-/**
- * Connect your AI here. It receives the mode, the conversation so far and the
- * attached source ({ type: "pdf", file } or { type: "youtube", url }), and must
- * return the assistant's reply as a Markdown string.
- * Right now it returns a demo reply so you can test the interface.
- */
-async function getAIReply({ mode, messages, source }) {
-  await new Promise((resolve) => setTimeout(resolve, 1200));
-  const last = messages[messages.length - 1].content;
-  return `**Demo reply.** You asked: “${last}”\n\nThis conversation is in **${mode}** mode${
-    source ? ` with *${source.name}*` : ""
-  }. Connect your AI service in \`getAIReply\` (AIWorkspace.jsx) to get real answers here.`;
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function createAsset(source) {
+  if (source.type === "youtube") {
+    const url = /^https?:/i.test(source.url) ? source.url : `https://${source.url}`;
+    return api("/assets/youtube", { method: "POST", body: { url } });
+  }
+  const form = new FormData();
+  form.append("file", source.file);
+  return api("/assets/pdf", { method: "POST", body: form });
+}
+
+// Poll until the background worker finishes (up to about an hour).
+async function waitForAsset(id) {
+  for (let i = 0; i < 720; i++) {
+    const asset = await api(`/assets/${id}`);
+    if (asset.status === "COMPLETED") return;
+    if (asset.status === "FAILED") {
+      throw Object.assign(new Error(asset.errorMessage || "Processing failed."), { assetFailed: true });
+    }
+    await wait(5000);
+  }
+  throw new Error("Still processing. Send your question again later.");
 }
 
 export default function AIWorkspace() {
@@ -124,11 +136,25 @@ export default function AIWorkspace() {
     setThinking(true);
 
     try {
-      const reply = await getAIReply({ mode: active.mode, messages: history, source: active.source });
+      let assetId = active.assetId;
+      if (active.mode !== "study") {
+        if (!assetId) {
+          assetId = (await createAsset(active.source)).id;
+          updateChat(chatId, () => ({ assetId }));
+        }
+        await waitForAsset(assetId);
+      }
+      const data = await api(active.mode === "study" ? "/chat/study" : `/chat/assets/${assetId}`, {
+        method: "POST",
+        body: { message: content, ...(active.conversationId && { conversationId: active.conversationId }) },
+      });
+      updateChat(chatId, () => ({ conversationId: data.conversationId }));
+      const reply = data.message.content;
       updateChat(chatId, (chat) => ({ messages: [...chat.messages, { id: uid(), role: "assistant", content: reply }] }));
-    } catch {
+    } catch (error) {
+      if (error.assetFailed) updateChat(chatId, () => ({ assetId: null }));
       updateChat(chatId, (chat) => ({
-        messages: [...chat.messages, { id: uid(), role: "assistant", error: true, content: "Something went wrong. Please try again." }],
+        messages: [...chat.messages, { id: uid(), role: "assistant", error: true, content: error.message || "Something went wrong. Please try again." }],
       }));
     } finally {
       setThinking(false);
@@ -217,7 +243,7 @@ export default function AIWorkspace() {
           onSend={send}
           mode={active.mode}
           source={active.source}
-          onSourceChange={(source) => updateChat(active.id, () => ({ source }))}
+          onSourceChange={(source) => updateChat(active.id, () => ({ source, assetId: null, conversationId: null }))}
           disabled={thinking}
         />
       </main>

@@ -1,4 +1,3 @@
-
 import logging
 from contextlib import asynccontextmanager
 
@@ -11,7 +10,8 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from app.core.security import verify_internal_api_key
-from app.core.storage import initialize_storage, get_asset
+from app.core.storage import initialize_storage, get_asset, delete_asset
+from app.core.vector_store import delete_collection
 
 from app.services.study_service import ask_study_ai
 from app.services.pdf_service import (
@@ -115,6 +115,16 @@ async def health():
         "success": True,
         "message": "StudyLens AI service is running.",
     }
+
+
+@app.delete(
+    "/api/v1/assets/{asset_id}",
+    dependencies=[Depends(verify_internal_api_key)],
+)
+def remove_asset(asset_id: str):
+    delete_collection(asset_id)
+    delete_asset(asset_id)
+    return {"success": True}
 
 
 # --------------------------------------------------

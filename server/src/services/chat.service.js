@@ -2,6 +2,7 @@ import { prisma } from "../config/db.js";
 import { chatRepository } from "../repositories/chat.repository.js";
 import { assetRepository } from "../repositories/asset.repository.js";
 import { aiService } from "./ai.service.js";
+import { usageService } from "./usage.service.js";
 import { httpError } from "../utils/http-error.js";
 
 export const chatService = {
@@ -105,7 +106,14 @@ export const chatService = {
       if (!conversation || conversation.assetId !== assetId) {
         throw httpError(404, "Conversation not found for this material.");
       }
-    } else {
+    }
+
+    await usageService.consumeFeature(
+      userId,
+      asset.type === "PDF_DOCUMENT" ? "PDF_AI" : "STUDY_AI"
+    );
+
+    if (!conversation) {
       conversation = await chatRepository.createConversation({
         userId,
         assetId,
@@ -127,15 +135,9 @@ export const chatService = {
     });
 
     const result = await aiService.assetChat({
-      message,
+      assetId: asset.id,
+      question: message,
       history,
-      asset: {
-        id: asset.id,
-        type: asset.type,
-        title: asset.title,
-        extractedText: asset.extractedText,
-        summary: asset.summary,
-      },
     });
 
     const answer = result.answer || result.response;
@@ -150,7 +152,7 @@ export const chatService = {
           conversationId: conversation.id,
           role: "ASSISTANT",
           content: answer,
-          metadata: result.metadata || undefined,
+          metadata: { sources: result.sources || [] },
         },
       });
 

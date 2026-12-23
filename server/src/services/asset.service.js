@@ -1,10 +1,10 @@
-
 import { assetRepository } from "../repositories/asset.repository.js";
 import {
   uploadPdf as uploadPdfToCloudinary,
   deleteCloudinaryFile,
 } from "./cloudinary.service.js";
 import { aiQueue } from "../config/ai.queue.js";
+import { aiService } from "./ai.service.js";
 import { httpError } from "../utils/http-error.js";
 
 function extractYoutubeVideoId(value) {
@@ -170,6 +170,11 @@ export const assetService = {
     // Cloudinary cleanup is best-effort to avoid losing the asset record
     // if the cloud provider is temporarily unavailable.
     await assetRepository.delete(asset.id);
+
+    // Also remove the AI service's index for this asset (best-effort).
+    await aiService.deleteAsset(asset.id).catch((error) => {
+      console.error("[AI] Asset cleanup failed:", asset.id, error.message);
+    });
 
     if (asset.storagePublicId) {
       await deleteCloudinaryFile(asset.storagePublicId).catch((error) => {

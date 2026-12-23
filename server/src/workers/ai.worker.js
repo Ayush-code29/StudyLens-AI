@@ -1,4 +1,4 @@
-import { Worker } from "bullmq";
+import { Worker, UnrecoverableError } from "bullmq";
 
 import { bullRedisConnection } from "../config/redis-options.js";
 import { AI_QUEUE_NAME } from "../config/ai.queue.js";
@@ -106,8 +106,10 @@ async function processJob(job) {
     };
   } catch (error) {
     const maxAttempts = job.opts.attempts || 1;
+    // 422 = the input itself is invalid, so retrying cannot help.
+    const permanent = error.statusCode === 422;
     const isLastAttempt =
-      job.attemptsMade + 1 >= maxAttempts;
+      permanent || job.attemptsMade + 1 >= maxAttempts;
 
     if (isLastAttempt) {
       await prisma.studyAsset.update({
@@ -126,7 +128,7 @@ async function processJob(job) {
       });
     }
 
-    throw error;
+    throw permanent ? new UnrecoverableError(error.message) : error;
   }
 }
 
