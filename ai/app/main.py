@@ -1,3 +1,4 @@
+import json
 import logging
 from contextlib import asynccontextmanager
 
@@ -7,21 +8,24 @@ from fastapi import (
     HTTPException,
 )
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import StreamingResponse
+from google.genai import errors as genai_errors
 from pydantic import BaseModel, Field
 
 from app.core.security import verify_internal_api_key
 from app.core.storage import initialize_storage, get_asset, delete_asset
 from app.core.vector_store import delete_collection
+from app.core.gemini import stream_text
 
-from app.services.study_service import ask_study_ai
+from app.services.study_service import stream_study_ai
 from app.services.pdf_service import (
     process_pdf,
-    ask_pdf_question,
+    prepare_pdf_answer,
     generate_pdf_notes,
 )
 from app.services.youtube_service import (
     process_youtube,
-    ask_video_question,
+    prepare_video_answer,
     generate_video_notes,
 )
 
@@ -36,6 +40,42 @@ logging.basicConfig(
 )
 
 logger = logging.getLogger("studylens.ai")
+
+
+def describe_error(error: Exception, fallback: str) -> str:
+    if isinstance(error, genai_errors.APIError):
+        if error.code == 429:
+            return "Gemini rate limit or quota reached. Please retry shortly."
+        if error.code == 404:
+            return "Gemini model not found. Check GEMINI_MODEL."
+        if error.code in (400, 401, 403):
+            return "Gemini rejected the request. Check GEMINI_API_KEY."
+    return fallback
+
+
+def stream_response(chunks, sources=None):
+    """Send one JSON object per line as the text is generated."""
+    def events():
+        try:
+            for text in chunks:
+                yield json.dumps({"type": "delta", "text": text}) + "\n"
+
+            yield json.dumps({"type": "done", "sources": sources or []}) + "\n"
+
+        except Exception as error:
+            logger.exception("Streaming generation failed.")
+            yield json.dumps({
+                "type": "error",
+                "message": describe_error(
+                    error, "The AI could not finish the response."
+                ),
+            }) + "\n"
+
+    return StreamingResponse(
+        events(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 # --------------------------------------------------
@@ -132,34 +172,17 @@ def remove_asset(asset_id: str):
 # --------------------------------------------------
 
 @app.post(
-    "/api/v1/study/chat",
+    "/api/v1/study/chat/stream",
     dependencies=[Depends(verify_internal_api_key)],
 )
-async def study_chat(request: StudyChatRequest):
+def study_chat(request: StudyChatRequest):
     logger.info("Study AI request received.")
 
-    try:
-        result = await run_in_threadpool(
-            ask_study_ai,
-            request.message,
-            [item.model_dump() for item in request.history],
-            request.language,
-        )
-
-        logger.info("Study AI response generated successfully.")
-
-        return {
-            "success": True,
-            **result,
-        }
-
-    except Exception as error:
-        logger.exception("Study AI generation failed.")
-
-        raise HTTPException(
-            status_code=502,
-            detail="Study AI could not generate a response.",
-        ) from error
+    return stream_response(stream_study_ai(
+        request.message,
+        [item.model_dump() for item in request.history],
+        request.language,
+    ))
 
 
 # --------------------------------------------------
@@ -200,7 +223,7 @@ async def pdf_process(request: PdfProcessRequest):
 
         raise HTTPException(
             status_code=502,
-            detail="PDF processing failed.",
+            detail=describe_error(error, "PDF processing failed. Check the AI service logs."),
         ) from error
 
 
@@ -242,7 +265,7 @@ async def youtube_process(request: YoutubeProcessRequest):
 
         raise HTTPException(
             status_code=502,
-            detail="YouTube processing failed.",
+            detail=describe_error(error, "YouTube processing failed. Check the AI service logs."),
         ) from error
 
 
@@ -251,71 +274,47 @@ async def youtube_process(request: YoutubeProcessRequest):
 # --------------------------------------------------
 
 @app.post(
-    "/api/v1/assets/chat",
+    "/api/v1/assets/chat/stream",
     dependencies=[Depends(verify_internal_api_key)],
 )
-async def asset_chat(request: AssetChatRequest):
+def asset_chat(request: AssetChatRequest):
     logger.info("Asset chat request received: %s", request.assetId)
 
-    try:
-        asset = get_asset(request.assetId)
+    asset = get_asset(request.assetId)
 
-        if not asset:
-            raise HTTPException(
-                status_code=404,
-                detail="Study asset not found.",
-            )
-
-        history = [
-            item.model_dump()
-            for item in request.history
-        ]
-
-        if asset["asset_type"] == "pdf":
-            result = await run_in_threadpool(
-                ask_pdf_question,
-                request.assetId,
-                request.question,
-                history,
-            )
-
-        elif asset["asset_type"] == "youtube":
-            result = await run_in_threadpool(
-                ask_video_question,
-                request.assetId,
-                request.question,
-                history,
-            )
-
-        else:
-            raise HTTPException(
-                status_code=400,
-                detail="Unsupported study asset type.",
-            )
-
-        return {
-            "success": True,
-            **result,
-        }
-
-    except HTTPException:
-        raise
-
-    except ValueError as error:
-        logger.warning("Asset chat validation failed: %s", error)
-
+    if not asset:
         raise HTTPException(
             status_code=404,
-            detail=str(error),
-        ) from error
+            detail="Study asset not found. Please upload it again.",
+        )
 
+    prepare = {
+        "pdf": prepare_pdf_answer,
+        "youtube": prepare_video_answer,
+    }.get(asset["asset_type"])
+
+    if not prepare:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported study asset type.",
+        )
+
+    try:
+        arguments, sources = prepare(
+            request.assetId,
+            request.question,
+            [item.model_dump() for item in request.history],
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
     except Exception as error:
         logger.exception("Asset chat failed: %s", request.assetId)
-
         raise HTTPException(
             status_code=502,
-            detail="Could not answer the asset question.",
+            detail=describe_error(error, "Could not answer the question."),
         ) from error
+
+    return stream_response(stream_text(**arguments), sources)
 
 
 # --------------------------------------------------

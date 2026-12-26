@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     WHISPER_DEVICE: str = "cpu"
     WHISPER_COMPUTE_TYPE: str = "int8"
 
+    # Optional cookies.txt, only needed if YouTube asks to "sign in".
+    YOUTUBE_COOKIES_FILE: str = ""
+
     RETRIEVAL_TOP_K: int = 8
     RETRIEVAL_DISTANCE_THRESHOLD: float = 1.25
 

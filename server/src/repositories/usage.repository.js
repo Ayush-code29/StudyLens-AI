@@ -13,6 +13,12 @@ export const usageRepository = {
       }
     });
   },
+    decrement(userId, feature, periodStart) {
+    return prisma.usageCounter.updateMany({
+      where: { userId, feature, periodStart, count: { gt: 0 } },
+      data: { count: { decrement: 1 } }
+    });
+  },
 
   async increment(userId, feature, periodStart, limit) {
     return prisma.$transaction(async tx => {

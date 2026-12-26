@@ -25,7 +25,7 @@ function extractYoutubeVideoId(value) {
         videoId = url.searchParams.get("v");
       } else {
         const match = url.pathname.match(
-          /^\/(shorts|embed)\/([a-zA-Z0-9_-]{11})/
+          /^\/(shorts|embed|live)\/([a-zA-Z0-9_-]{11})/
         );
 
         videoId = match?.[2] || null;

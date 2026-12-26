@@ -7,6 +7,7 @@ import {
   Menu,
   X,
 } from "lucide-react";
+import { logout, restoreSession } from "../../lib/api";
 
 const NAV_LINKS = [
   { label: "Home", href: "#home" },
@@ -21,6 +22,25 @@ export default function StudyLensNavbar() {
   const [activeLink, setActiveLink] = useState("#home");
 
   const reduceMotion = useReducedMotion();
+  const [loggedIn, setLoggedIn] = useState(false);
+
+  // The refresh cookie tells us whether a session exists.
+  useEffect(() => {
+    restoreSession().then(
+      () => setLoggedIn(true),
+      () => setLoggedIn(false)
+    );
+  }, []);
+
+  const handleLogout = async () => {
+    try {
+      await logout();
+      setLoggedIn(false);
+      setMenuOpen(false);
+    } catch (error) {
+      console.error("Logout failed:", error.message);
+    }
+  };
 
   // Navbar shadow on scroll
   useEffect(() => {
@@ -216,16 +236,23 @@ export default function StudyLensNavbar() {
 
         {/* Desktop Login */}
         <div className="hidden md:flex">
-          <a
-            href="/login"
-            className={loginClasses}
-          >
-            Login
-            <ArrowUpRight
-              size={14}
-              className="transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
-            />
-          </a>
+          {loggedIn ? (
+            <button type="button" onClick={handleLogout} className={loginClasses}>
+              Logout
+              <ArrowUpRight
+                size={14}
+                className="transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
+              />
+            </button>
+          ) : (
+            <a href="/login" className={loginClasses}>
+              Login
+              <ArrowUpRight
+                size={14}
+                className="transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
+              />
+            </a>
+          )}
         </div>
 
         {/* Mobile Hamburger */}
@@ -289,14 +316,21 @@ export default function StudyLensNavbar() {
 
               {/* Mobile Login */}
               <div className="mt-2 border-t border-white/[0.08] p-2 pt-3">
-                <a
-                  href="/login"
-                  onClick={() => setMenuOpen(false)}
-                  className={`${loginClasses} w-full`}
-                >
-                  Login
-                  <ArrowUpRight size={15} />
-                </a>
+                {loggedIn ? (
+                  <button type="button" onClick={handleLogout} className={`${loginClasses} w-full`}>
+                    Logout
+                    <ArrowUpRight size={15} />
+                  </button>
+                ) : (
+                  <a
+                    href="/login"
+                    onClick={() => setMenuOpen(false)}
+                    className={`${loginClasses} w-full`}
+                  >
+                    Login
+                    <ArrowUpRight size={15} />
+                  </a>
+                )}
               </div>
             </motion.div>
           )}

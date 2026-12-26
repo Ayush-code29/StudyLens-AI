@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { Navigate } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 import AIWorkspace from "../components/ai/AIWorkspace";
 import { restoreSession } from "../lib/api";
 
 export default function AIWorkspacePage() {
+  const location = useLocation();
   const [status, setStatus] = useState("loading");
 
   useEffect(() => {
@@ -11,6 +12,8 @@ export default function AIWorkspacePage() {
   }, []);
 
   if (status === "loading") return null;
-  if (status === "guest") return <Navigate to="/login" replace />;
+  if (status === "guest") {
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  }
   return <AIWorkspace />;
 }

@@ -1,9 +1,9 @@
 
-from app.core.gemini import generate_text
+from app.core.gemini import stream_text
 from app.core.prompts import STUDY_AI_SYSTEM_PROMPT
 
 
-def ask_study_ai(
+def stream_study_ai(
     message: str,
     history: list[dict] | None = None,
     language: str | None = None,
@@ -64,17 +64,9 @@ Do not unnecessarily repeat previous explanations.
 Continue naturally from the existing conversation.
 """
 
-    answer = generate_text(
+    yield from stream_text(
         prompt=prompt,
         system_instruction=STUDY_AI_SYSTEM_PROMPT,
         temperature=0.35,
         max_output_tokens=8192,
     )
-
-    return {
-        "answer": answer,
-        "metadata": {
-            "model": "gemini",
-            "history_messages_used": len(conversation),
-        },
-    }

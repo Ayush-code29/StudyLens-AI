@@ -4,6 +4,7 @@ import { usageRepository } from "../repositories/usage.repository.js";
 
 import { PLAN_LIMITS } from "../config/plan-limits.js";
 import { ApiError } from "../utils/api-error.js";
+import { env } from "../config/env.js";
 
 const FEATURES = [
   "STUDY_AI",
@@ -42,10 +43,13 @@ export const usageService = {
     const subscription =
       await subscriptionService.getCurrentSubscription(userId);
 
-    const config = getFeatureConfig(
-      subscription.effectivePlan,
-      feature
-    );
+    // Local testing only: lets a free account use Pro features.
+    const plan =
+      env.DEV_UNLOCK_PRO && !env.isProduction
+        ? "PRO"
+        : subscription.effectivePlan;
+
+    const config = getFeatureConfig(plan, feature);
 
     if (!config?.enabled) {
       throw new ApiError(
@@ -81,6 +85,8 @@ export const usageService = {
     }
 
     return {
+      userId,
+      periodStart,
       feature,
       used: updated.count,
       limit: config.limit,
@@ -89,8 +95,21 @@ export const usageService = {
           ? null
           : Math.max(0, config.limit - updated.count),
       period: config.period,
-      plan: subscription.effectivePlan
+      plan
     };
+  },
+
+  // Give the credit back when the work it paid for failed.
+  async refund({ userId, feature, periodStart }) {
+    await usageRepository.decrement(userId, feature, periodStart);
+  },
+
+  async refundMonthly(userId, feature) {
+    await this.refund({
+      userId,
+      feature,
+      periodStart: getPeriodStart("MONTH")
+    });
   },
 
   async getUsageOverview(userId) {

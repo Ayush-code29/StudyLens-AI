@@ -19,6 +19,7 @@ from app.core.storage import (
     get_asset,
     get_units,
     save_unit_notes,
+    delete_asset,
 )
 from app.core.vector_store import (
     index_documents,
@@ -50,44 +51,43 @@ def _download_pdf(url: str) -> Path:
 
     total = 0
 
-    with httpx.stream(
-        "GET",
-        url,
-        follow_redirects=True,
-        timeout=120,
-    ) as response:
-        response.raise_for_status()
+    try:
+        with httpx.stream(
+            "GET",
+            url,
+            follow_redirects=True,
+            timeout=120,
+        ) as response:
+            if response.status_code in (401, 403):
+                raise ValueError(
+                    "Cloudinary blocked the PDF download. Enable 'Allow "
+                    "delivery of PDF and ZIP files' in Cloudinary Settings > "
+                    "Security, then upload the PDF again."
+                )
 
-        content_type = response.headers.get(
-            "content-type", ""
-        ).lower()
+            response.raise_for_status()
 
-        if (
-            content_type
-            and "pdf" not in content_type
-            and "octet-stream" not in content_type
-        ):
-            raise ValueError("The supplied URL is not a PDF.")
+            with target.open("wb") as file:
+                for chunk in response.iter_bytes(1024 * 1024):
+                    total += len(chunk)
 
-        with target.open("wb") as file:
-            for chunk in response.iter_bytes(1024 * 1024):
-                total += len(chunk)
+                    if total > max_bytes:
+                        raise ValueError(
+                            "PDF exceeds the maximum allowed size."
+                        )
 
-                if total > max_bytes:
-                    raise ValueError(
-                        "PDF exceeds the maximum allowed size."
-                    )
+                    file.write(chunk)
 
-                file.write(chunk)
+        if total == 0:
+            raise ValueError("Downloaded PDF is empty.")
 
-    if total == 0:
+        with target.open("rb") as file:
+            if b"%PDF-" not in file.read(1024):
+                raise ValueError("Invalid PDF file.")
+
+    except Exception:
         target.unlink(missing_ok=True)
-        raise ValueError("Downloaded PDF is empty.")
-
-    with target.open("rb") as file:
-        if file.read(5) != b"%PDF-":
-            target.unlink(missing_ok=True)
-            raise ValueError("Invalid PDF file.")
+        raise
 
     return target
 
@@ -127,6 +127,21 @@ def _split_text(text: str, chunk_size: int, overlap: int):
         start = max(end - overlap, start + 1)
 
     return chunks
+
+
+def _batch_text(parts: list[str], limit: int):
+    batch, size = [], 0
+
+    for part in parts:
+        if batch and size + len(part) > limit:
+            yield "\n\n".join(batch)
+            batch, size = [], 0
+
+        batch.append(part)
+        size += len(part)
+
+    if batch:
+        yield "\n\n".join(batch)
 
 
 def _extract_pdf(pdf_path: Path):
@@ -220,21 +235,12 @@ def process_pdf(asset_id: str, pdf_url: str):
 
         index_documents(asset_id, vector_documents)
 
-        save_units(asset_id, units)
-
         # A hierarchical map-reduce summary keeps individual prompts
         # within a manageable context size.
         partial_summaries = []
 
-        for start in range(0, len(vector_documents), 12):
-            batch = vector_documents[start:start + 12]
-
-            context = "\n\n".join(
-                f"Page {item['metadata']['page']}:\n{item['text']}"
-                for item in batch
-            )
-
-            partial = generate_text(
+        for context in _batch_text(full_text, 24000):
+            partial_summaries.append(generate_text(
                 prompt=f"""
 Create a faithful summary of the following PDF excerpts.
 
@@ -245,10 +251,8 @@ CONTENT:
 {context}
 """,
                 temperature=0.2,
-                max_output_tokens=2500,
-            )
-
-            partial_summaries.append(partial)
+                max_output_tokens=8192,
+            ))
 
         summary = generate_text(
             prompt="""
@@ -258,7 +262,7 @@ overview. Preserve the important ideas and avoid repetition.
 PARTIAL SUMMARIES:
 """ + "\n\n".join(partial_summaries),
             temperature=0.2,
-            max_output_tokens=5000,
+            max_output_tokens=8192,
         )
 
         title = generate_text(
@@ -268,7 +272,7 @@ PARTIAL SUMMARIES:
                 + summary[:5000]
             ),
             temperature=0.2,
-            max_output_tokens=100,
+            max_output_tokens=2048,
         )
 
         save_asset(
@@ -285,6 +289,8 @@ PARTIAL SUMMARIES:
             },
         )
 
+        save_units(asset_id, units)
+
         return {
             "title": title[:255],
             "extractedText": "\n\n".join(full_text),
@@ -298,40 +304,30 @@ PARTIAL SUMMARIES:
 
     except Exception:
         delete_collection(asset_id)
+        delete_asset(asset_id)
         raise
 
     finally:
         pdf_path.unlink(missing_ok=True)
 
 
-def ask_pdf_question(
+def prepare_pdf_answer(
     asset_id: str,
     question: str,
     history: list[dict] | None = None,
 ):
+    """Retrieve context and return (generation arguments, sources)."""
     asset = get_asset(asset_id)
 
     if not asset or asset["asset_type"] != "pdf":
-        raise ValueError("PDF asset not found.")
+        raise ValueError("PDF asset not found. Please upload it again.")
 
     matches = search_documents(asset_id, question)
 
-    if not matches:
-        return {
-            "answer": "Sorry, I couldn't find this in the PDF.",
-            "sources": [],
-        }
-
-    context_parts = []
-
-    for match in matches:
-        page = match["metadata"].get("page", "?")
-
-        context_parts.append(
-            f"[PDF Page {page}]\n{match['text']}"
-        )
-
-    context = "\n\n".join(context_parts)
+    context = "\n\n".join(
+        f"[PDF Page {match['metadata'].get('page', '?')}]\n{match['text']}"
+        for match in matches
+    )
 
     history_text = "\n".join(
         f"{item.get('role', 'user')}: "
@@ -339,41 +335,43 @@ def ask_pdf_question(
         for item in (history or [])[-6:]
     )
 
-    answer = generate_text(
-        prompt=f"""
+    # The overview lets requests like "summarize my document" work,
+    # which similarity search alone cannot answer well.
+    prompt = f"""
 STUDENT CONVERSATION:
 {history_text or "No previous conversation."}
 
 QUESTION:
 {question}
 
+DOCUMENT OVERVIEW (summary of the whole PDF):
+{asset.get("summary") or "Not available."}
+
 RETRIEVED PDF CONTEXT:
-{context}
+{context or "No closely matching passages."}
 
-Answer the question using only this context.
-If the context does not support an answer, use the required fallback.
-Mention relevant page numbers.
-""",
-        system_instruction=PDF_RAG_SYSTEM_PROMPT,
-        temperature=0.1,
-        max_output_tokens=5000,
-    )
+Answer the question using only the overview and context above.
+If they do not support an answer, use the required fallback.
+Mention relevant page numbers when they are available.
+"""
 
-    sources = []
+    pages = []
 
     for match in matches:
         page = match["metadata"].get("page")
 
-        if page is not None and page not in sources:
-            sources.append(page)
+        if page is not None and page not in pages:
+            pages.append(page)
 
-    return {
-        "answer": answer,
-        "sources": [
-            {"page": page}
-            for page in sources
-        ],
-    }
+    return (
+        {
+            "prompt": prompt,
+            "system_instruction": PDF_RAG_SYSTEM_PROMPT,
+            "temperature": 0.1,
+            "max_output_tokens": 8192,
+        },
+        [{"page": page} for page in pages],
+    )
 
 
 def generate_pdf_notes(

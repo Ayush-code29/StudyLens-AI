@@ -6,8 +6,8 @@ import { validate } from "../middlewares/validate.middleware.js";
 import { asyncHandler } from "../utils/async-handler.js";
 
 import {
-  askStudyAI,
-  askAboutAsset,
+  streamStudyAI,
+  streamAssetChat,
   listConversations,
   getConversation,
   deleteConversation,
@@ -20,18 +20,18 @@ const router = Router();
 router.use(requireAuth);
 
 router.post(
-  "/study",
+  "/study/stream",
   validate(chatSchema),
   requireFeature("STUDY_AI"),
-  asyncHandler(askStudyAI)
+  asyncHandler(streamStudyAI)
 );
 
 // Asset chat entitlement is checked based on the asset's type
 // in the service layer, rather than assuming every asset is a PDF.
 router.post(
-  "/assets/:assetId",
+  "/assets/:assetId/stream",
   validate(chatSchema),
-  asyncHandler(askAboutAsset)
+  asyncHandler(streamAssetChat)
 );
 
 router.get("/conversations", asyncHandler(listConversations));

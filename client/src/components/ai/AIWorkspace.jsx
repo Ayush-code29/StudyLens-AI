@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
+import { useSearchParams } from "react-router-dom";
 import { ArrowUpRight, BookOpen, FileText } from "lucide-react";
 
 import AIHeader from "./AIHeader";
@@ -7,7 +8,8 @@ import AISidebar from "./AISidebar";
 import AIChat from "./AIChat";
 import AIComposer from "./AIComposer";
 import { YouTubeIcon } from "./AIModeSelector";
-import { api } from "../../lib/api";
+import { api, streamApi } from "../../lib/api";
+import { createTypewriter } from "../../lib/typewriter";
 
 const ease = [0.22, 1, 0.36, 1];
 
@@ -78,21 +80,44 @@ async function waitForAsset(id) {
 
 export default function AIWorkspace() {
   const reduceMotion = useReducedMotion();
-  const [chats, setChats] = useState(() => [createChat("study")]);
+  const [params] = useSearchParams();
+  // /ai?mode=pdf opens the PDF tab (used by the home page cards).
+  const [chats, setChats] = useState(() => {
+    const mode = params.get("mode");
+    return [createChat(Object.hasOwn(welcomeContent, mode) ? mode : "study")];
+  });
   const [activeId, setActiveId] = useState(() => chats[0].id);
   const [input, setInput] = useState("");
-  const [thinking, setThinking] = useState(false);
+  const [busyChatId, setBusyChatId] = useState(null);
   const [sidebarOpen, setSidebarOpen] = useState(() => typeof window !== "undefined" && window.innerWidth >= 1024);
   const endRef = useRef(null);
+  const scrollRef = useRef(null);
+  const abortRef = useRef(null);
 
   const active = chats.find((chat) => chat.id === activeId) ?? chats[0];
   const welcome = welcomeContent[active.mode];
   const needsSource = active.mode !== "study" && !active.source;
+  const busy = busyChatId !== null;
+  const lastMessage = active.messages[active.messages.length - 1];
+  // Dots show only until the first word arrives.
+  const thinking = busyChatId === active.id && lastMessage?.role === "user";
+  const streamedText = lastMessage?.streaming ? lastMessage.content : "";
   const closeOnMobile = () => window.innerWidth < 1024 && setSidebarOpen(false);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "end" });
   }, [active.messages.length, thinking, reduceMotion]);
+
+  // Follow the answer as it grows, unless the user has scrolled up.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && streamedText && el.scrollHeight - el.scrollTop - el.clientHeight < 140) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [streamedText]);
+
+  // Stop an in-progress answer if the user leaves the page.
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   const updateChat = (id, change) =>
     setChats((previous) => previous.map((chat) => (chat.id === id ? { ...chat, ...change(chat) } : chat)));
@@ -122,7 +147,7 @@ export default function AIWorkspace() {
 
   const send = async (text) => {
     const content = (typeof text === "string" ? text : input).trim();
-    if (!content || thinking || needsSource) return;
+    if (!content || busy || needsSource) return;
 
     const chatId = active.id;
     const userMessage = { id: uid(), role: "user", content };
@@ -133,7 +158,22 @@ export default function AIWorkspace() {
       title: chat.messages.length === 0 ? (content.length > 38 ? `${content.slice(0, 38)}…` : content) : chat.title,
     }));
     setInput("");
-    setThinking(true);
+    setBusyChatId(chatId);
+
+    const replyId = uid();
+    // Creates the reply on the first word, then keeps updating it.
+    const showReply = (text, streaming = true) =>
+      updateChat(chatId, (chat) => {
+        const reply = { id: replyId, role: "assistant", content: text, streaming };
+        const exists = chat.messages.some((m) => m.id === replyId);
+        return {
+          messages: exists
+            ? chat.messages.map((m) => (m.id === replyId ? reply : m))
+            : [...chat.messages, reply],
+        };
+      });
+    let answer = "";
+    const typewriter = createTypewriter((text) => showReply(text));
 
     try {
       let assetId = active.assetId;
@@ -144,20 +184,36 @@ export default function AIWorkspace() {
         }
         await waitForAsset(assetId);
       }
-      const data = await api(active.mode === "study" ? "/chat/study" : `/chat/assets/${assetId}`, {
-        method: "POST",
-        body: { message: content, ...(active.conversationId && { conversationId: active.conversationId }) },
-      });
-      updateChat(chatId, () => ({ conversationId: data.conversationId }));
-      const reply = data.message.content;
-      updateChat(chatId, (chat) => ({ messages: [...chat.messages, { id: uid(), role: "assistant", content: reply }] }));
+      abortRef.current = new AbortController();
+      await streamApi(
+        active.mode === "study" ? "/chat/study/stream" : `/chat/assets/${assetId}/stream`,
+        { message: content, ...(active.conversationId && { conversationId: active.conversationId }) },
+        {
+          signal: abortRef.current.signal,
+          onEvent: (event) => {
+            if (event.type === "meta") {
+              updateChat(chatId, () => ({ conversationId: event.conversationId }));
+            } else if (event.type === "delta") {
+              answer += event.text;
+              typewriter.push(event.text);
+            }
+          },
+        }
+      );
+      await typewriter.drain();
+      showReply(answer, false);
     } catch (error) {
       if (error.assetFailed) updateChat(chatId, () => ({ assetId: null }));
+      // Keep whatever part of the answer already arrived.
+      if (answer) {
+        await typewriter.drain();
+        showReply(answer, false);
+      }
       updateChat(chatId, (chat) => ({
         messages: [...chat.messages, { id: uid(), role: "assistant", error: true, content: error.message || "Something went wrong. Please try again." }],
       }));
     } finally {
-      setThinking(false);
+      setBusyChatId(null);
     }
   };
 
@@ -182,7 +238,7 @@ export default function AIWorkspace() {
           onModeChange={changeMode}
         />
 
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <div ref={scrollRef} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           {active.messages.length === 0 ? (
             <motion.div
               key={active.mode}
@@ -211,7 +267,7 @@ export default function AIWorkspace() {
                   <motion.button
                     key={suggestion}
                     type="button"
-                    disabled={needsSource || thinking}
+                    disabled={needsSource || busy}
                     onClick={() => send(suggestion)}
                     initial={reduceMotion ? false : { opacity: 0, y: 12 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -244,7 +300,7 @@ export default function AIWorkspace() {
           mode={active.mode}
           source={active.source}
           onSourceChange={(source) => updateChat(active.id, () => ({ source, assetId: null, conversationId: null }))}
-          disabled={thinking}
+          disabled={busy}
         />
       </main>
     </div>

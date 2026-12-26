@@ -1,18 +1,16 @@
-
 import json
+import logging
 import math
 import re
-import subprocess
-import uuid
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.parse import urlparse
+from urllib.parse import urlparse, parse_qs
 from functools import lru_cache
 
-from pydub import AudioSegment
-from faster_whisper import WhisperModel
+import httpx
 import yt_dlp
+from youtube_transcript_api import YouTubeTranscriptApi
 
 from app.core.config import settings
 from app.core.gemini import generate_text, generate_json
@@ -26,6 +24,7 @@ from app.core.storage import (
     save_units,
     get_asset,
     get_units,
+    delete_asset,
 )
 from app.core.vector_store import (
     index_documents,
@@ -34,7 +33,10 @@ from app.core.vector_store import (
 )
 
 
-def _validate_youtube_url(url: str):
+logger = logging.getLogger("studylens.ai.youtube")
+
+
+def _extract_video_id(url: str) -> str:
     parsed = urlparse(url)
 
     if parsed.scheme not in ("https", "http"):
@@ -55,20 +57,70 @@ def _validate_youtube_url(url: str):
 
     if host == "youtu.be":
         video_id = parsed.path.strip("/")
+    elif parsed.path == "/watch":
+        video_id = parse_qs(parsed.query).get("v", [""])[0]
     else:
-        if parsed.path == "/watch":
-            from urllib.parse import parse_qs
-            video_id = parse_qs(parsed.query).get("v", [""])[0]
-        else:
-            parts = parsed.path.strip("/").split("/")
-            video_id = parts[1] if len(parts) > 1 else ""
+        parts = parsed.path.strip("/").split("/")
+        video_id = parts[1] if len(parts) > 1 else ""
 
     if not re.fullmatch(r"[a-zA-Z0-9_-]{11}", video_id or ""):
         raise ValueError("Invalid YouTube video ID.")
 
+    return video_id
+
+
+def _check_duration(seconds: float):
+    if seconds > settings.MAX_VIDEO_DURATION_MINUTES * 60:
+        raise ValueError("Video exceeds the maximum allowed duration.")
+
+
+def _fetch_captions(video_id: str) -> list[dict]:
+    """Fast path: use YouTube's own captions (seconds, not minutes)."""
+    try:
+        tracks = list(YouTubeTranscriptApi().list(video_id))
+
+        if not tracks:
+            return []
+
+        # Prefer human-written, then English/Hindi.
+        tracks.sort(key=lambda t: (
+            t.is_generated,
+            t.language_code.split("-")[0] not in ("en", "hi"),
+        ))
+
+        return [
+            {
+                "start": round(item.start, 2),
+                "end": round(item.start + item.duration, 2),
+                "text": " ".join(item.text.split()),
+            }
+            for item in tracks[0].fetch()
+            if item.text.strip()
+        ]
+
+    except Exception as error:
+        logger.warning("Captions unavailable (%s), using Whisper.", error)
+        return []
+
+
+def _fetch_title(url: str) -> str:
+    try:
+        response = httpx.get(
+            "https://www.youtube.com/oembed",
+            params={"url": url, "format": "json"},
+            timeout=15,
+        )
+        response.raise_for_status()
+        return response.json().get("title") or "YouTube Lecture"
+    except Exception:
+        return "YouTube Lecture"
+
 
 @lru_cache
 def get_whisper_model():
+    # Imported lazily: only needed for videos without captions.
+    from faster_whisper import WhisperModel
+
     return WhisperModel(
         settings.WHISPER_MODEL,
         device=settings.WHISPER_DEVICE,
@@ -77,15 +129,9 @@ def get_whisper_model():
 
 
 def _download_audio(url: str, directory: str):
-    _validate_youtube_url(url)
-
-    output_template = str(
-        Path(directory) / "source.%(ext)s"
-    )
-
     options = {
         "format": "bestaudio/best",
-        "outtmpl": output_template,
+        "outtmpl": str(Path(directory) / "source.%(ext)s"),
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
@@ -94,141 +140,68 @@ def _download_audio(url: str, directory: str):
         "socket_timeout": 30,
     }
 
+    if settings.YOUTUBE_COOKIES_FILE:
+        options["cookiefile"] = settings.YOUTUBE_COOKIES_FILE
+
     try:
         with yt_dlp.YoutubeDL(options) as ydl:
             info = ydl.extract_info(url, download=False)
-
-            duration = int(info.get("duration") or 0)
-
-            if duration <= 0:
-                raise ValueError("Unable to determine video duration.")
-
-            max_seconds = (
-                settings.MAX_VIDEO_DURATION_MINUTES * 60
-            )
-
-            if duration > max_seconds:
-                raise ValueError(
-                    "Video exceeds the maximum allowed duration."
-                )
-
-            downloaded_info = ydl.extract_info(
-                url,
-                download=True,
-            )
-
-            filepath = (
-                downloaded_info.get("requested_downloads", [{}])[0]
-                .get("filepath")
-            )
-
-            if not filepath:
-                filepath = ydl.prepare_filename(downloaded_info)
-
-            source = Path(filepath)
-
-            if not source.exists():
-                candidates = list(Path(directory).glob("source.*"))
-
-                if not candidates:
-                    raise RuntimeError("Audio download failed.")
-
-                source = candidates[0]
-
-            return (
-                source,
-                downloaded_info.get("title") or "YouTube Lecture",
-                duration,
-            )
+            _check_duration(info.get("duration") or 0)
+            info = ydl.extract_info(url, download=True)
 
     except yt_dlp.utils.DownloadError as error:
+        logger.warning("yt-dlp failed: %s", error)
         raise ValueError(
-            "Unable to access this video. Check its availability "
-            "and ensure you have permission to process its audio."
+            "This video has no readable captions and its audio could not be "
+            f"downloaded: {str(error)[:300]}"
         ) from error
 
+    files = [p for p in Path(directory).glob("source.*") if p.suffix != ".part"]
 
-def _convert_to_wav(source: Path, output: Path):
-    command = [
-        "ffmpeg",
-        "-y",
-        "-i", str(source),
-        "-vn",
-        "-ac", "1",
-        "-ar", "16000",
-        "-c:a", "pcm_s16le",
-        str(output),
-    ]
+    if not files:
+        raise ValueError("Audio download failed (the file may be too large).")
 
-    result = subprocess.run(
-        command,
-        capture_output=True,
-        text=True,
-        timeout=1800,
-    )
-
-    if result.returncode != 0 or not output.exists():
-        raise RuntimeError(
-            "Audio conversion failed. Verify FFmpeg installation."
-        )
+    return files[0], info.get("duration") or 0
 
 
-def _chunk_audio(wav_path: Path, directory: str):
-    audio = AudioSegment.from_wav(wav_path)
+def _transcribe(url: str):
+    with TemporaryDirectory(
+        prefix="studylens_",
+        dir=settings.TEMP_DIR,
+    ) as directory:
+        source, duration = _download_audio(url, directory)
 
-    chunk_ms = settings.AUDIO_CHUNK_MINUTES * 60 * 1000
-    chunks = []
-
-    for index, start in enumerate(range(0, len(audio), chunk_ms)):
-        end = min(start + chunk_ms, len(audio))
-
-        chunk = audio[start:end]
-
-        chunk_path = Path(directory) / f"chunk_{index}.wav"
-
-        chunk.export(
-            chunk_path,
-            format="wav",
-            parameters=["-ac", "1", "-ar", "16000"],
-        )
-
-        chunks.append({
-            "path": chunk_path,
-            "start_ms": start,
-            "end_ms": end,
-        })
-
-    return chunks, len(audio)
-
-
-def _transcribe_chunks(chunks: list[dict]):
-    model = get_whisper_model()
-
-    transcript_segments = []
-
-    for chunk in chunks:
-        segments, _ = model.transcribe(
-            str(chunk["path"]),
+        # faster-whisper decodes the audio itself, so no FFmpeg step.
+        segments, _ = get_whisper_model().transcribe(
+            str(source),
             beam_size=3,
             vad_filter=True,
             condition_on_previous_text=False,
         )
 
-        offset = chunk["start_ms"] / 1000
+        return [
+            {
+                "start": round(item.start, 2),
+                "end": round(item.end, 2),
+                "text": item.text.strip(),
+            }
+            for item in segments
+            if item.text.strip()
+        ], duration
 
-        for segment in segments:
-            text = segment.text.strip()
 
-            if not text:
-                continue
+def _merge_segments(segments: list[dict], limit: int):
+    """Join tiny caption lines into larger searchable passages."""
+    merged = []
 
-            transcript_segments.append({
-                "start": round(offset + segment.start, 2),
-                "end": round(offset + segment.end, 2),
-                "text": text,
-            })
+    for item in segments:
+        if merged and len(merged[-1]["text"]) + len(item["text"]) < limit:
+            merged[-1]["text"] += " " + item["text"]
+            merged[-1]["end"] = item["end"]
+        else:
+            merged.append(dict(item))
 
-    return transcript_segments
+    return merged
 
 
 def _format_time(seconds: float):
@@ -321,78 +294,57 @@ def _create_video_units(
 
 
 def process_youtube(asset_id: str, url: str):
-    with TemporaryDirectory(
-        prefix="studylens_",
-        dir=settings.TEMP_DIR,
-    ) as directory:
-        source, title, duration = _download_audio(
-            url,
-            directory,
-        )
+    video_id = _extract_video_id(url)
+    title = _fetch_title(url)
 
-        wav_path = Path(directory) / "audio_16khz.wav"
+    segments = _fetch_captions(video_id)
 
-        _convert_to_wav(source, wav_path)
+    if segments:
+        duration = segments[-1]["end"]
+    else:
+        segments, duration = _transcribe(url)
 
-        chunks, actual_duration_ms = _chunk_audio(
-            wav_path,
-            directory,
-        )
+    if not segments:
+        raise ValueError("No useful speech was detected.")
 
-        segments = _transcribe_chunks(chunks)
+    actual_duration = int(math.ceil(max(duration, segments[-1]["end"])))
+    _check_duration(actual_duration)
 
-        transcript = _format_transcript(segments)
+    transcript = _format_transcript(segments)
 
-        _validate_educational_content(transcript)
+    _validate_educational_content(transcript)
 
-        if not transcript.strip():
-            raise ValueError("No useful speech was detected.")
+    passages = _merge_segments(segments, 900)
 
-        vector_documents = []
+    vector_documents = [
+        {
+            "id": f"video_{index}",
+            "text": passage["text"],
+            "metadata": {
+                "asset_id": asset_id,
+                "source_type": "youtube",
+                "start_seconds": passage["start"],
+                "end_seconds": passage["end"],
+                "chunk_index": index,
+            },
+        }
+        for index, passage in enumerate(passages)
+    ]
 
-        # Keep transcript context in small searchable pieces.
-        for index, segment in enumerate(segments):
-            vector_documents.append({
-                "id": f"video_{index}",
-                "text": segment["text"],
-                "metadata": {
-                    "asset_id": asset_id,
-                    "source_type": "youtube",
-                    "start_seconds": segment["start"],
-                    "end_seconds": segment["end"],
-                    "chunk_index": index,
-                },
-            })
-
+    try:
         index_documents(asset_id, vector_documents)
 
-        actual_duration = max(
-            duration,
-            int(actual_duration_ms / 1000),
-        )
-
-        units = _create_video_units(
-            asset_id,
-            segments,
-            actual_duration,
-        )
-
-        save_units(asset_id, units)
-
-        # Map-reduce summary.
+        # Map-reduce summary (about 20k characters per request).
         partial_summaries = []
 
-        batch_size = 100
-
-        for start in range(0, len(segments), batch_size):
-            batch = segments[start:start + batch_size]
-
-            content = "\n".join(
-                f"[{_format_time(item['start'])}] {item['text']}"
-                for item in batch
-            )
-
-            partial = generate_text(
+        for batch in _merge_segments(
+            [
+                {**p, "text": f"[{_format_time(p['start'])}] {p['text']}"}
+                for p in passages
+            ],
+            20000,
+        ):
+            partial_summaries.append(generate_text(
                 prompt=f"""
 Create a faithful study summary of this lecture segment.
 
@@ -400,13 +352,11 @@ Preserve important definitions, explanations, examples and formulas.
 Do not invent information.
 
 TRANSCRIPT:
-{content}
+{batch['text']}
 """,
                 temperature=0.2,
-                max_output_tokens=2500,
-            )
-
-            partial_summaries.append(partial)
+                max_output_tokens=8192,
+            ))
 
         summary = generate_text(
             prompt="""
@@ -418,9 +368,20 @@ Avoid repetition and preserve important concepts.
 PARTIAL SUMMARIES:
 """ + "\n\n".join(partial_summaries),
             temperature=0.2,
-            max_output_tokens=5000,
+            max_output_tokens=8192,
         )
 
+        units = _create_video_units(asset_id, segments, actual_duration)
+
+        metadata = {
+            "durationSeconds": actual_duration,
+            "durationMinutes": round(actual_duration / 60, 2),
+            "transcriptSegments": len(segments),
+            "indexedChunks": len(vector_documents),
+            "educational": True,
+        }
+
+        # The parent row must be saved BEFORE its units (foreign key).
         save_asset(
             asset_id=asset_id,
             asset_type="youtube",
@@ -428,54 +389,39 @@ PARTIAL SUMMARIES:
             total_units=len(units),
             unit_label="15-minute interval",
             summary=summary,
-            metadata={
-                "durationSeconds": actual_duration,
-                "durationMinutes": round(actual_duration / 60, 2),
-                "transcriptSegments": len(segments),
-                "indexedChunks": len(vector_documents),
-                "educational": True,
-            },
+            metadata=metadata,
         )
 
-        return {
-            "title": title[:255],
-            "transcript": transcript,
-            "summary": summary,
-            "metadata": {
-                "durationSeconds": actual_duration,
-                "durationMinutes": round(actual_duration / 60, 2),
-                "transcriptSegments": len(segments),
-                "indexedChunks": len(vector_documents),
-                "educational": True,
-            },
-        }
+        save_units(asset_id, units)
+
+    except Exception:
+        delete_collection(asset_id)
+        delete_asset(asset_id)
+        raise
+
+    return {
+        "title": title[:255],
+        "transcript": transcript,
+        "summary": summary,
+        "metadata": metadata,
+    }
 
 
-def ask_video_question(
+def prepare_video_answer(
     asset_id: str,
     question: str,
     history: list[dict] | None = None,
 ):
+    """Retrieve context and return (generation arguments, sources)."""
     asset = get_asset(asset_id)
 
     if not asset or asset["asset_type"] != "youtube":
-        raise ValueError("YouTube asset not found.")
+        raise ValueError("YouTube asset not found. Please add the link again.")
 
     matches = search_documents(asset_id, question)
 
-    if not matches:
-        return {
-            "answer": (
-                "Sorry, I couldn't find this in the video transcript."
-            ),
-            "sources": [],
-        }
-
     context = "\n\n".join(
-        (
-            f"[{_format_time(item['metadata']['start_seconds'])}] "
-            f"{item['text']}"
-        )
+        f"[{_format_time(item['metadata']['start_seconds'])}] {item['text']}"
         for item in matches
     )
 
@@ -485,43 +431,43 @@ def ask_video_question(
         for item in (history or [])[-6:]
     )
 
-    answer = generate_text(
-        prompt=f"""
+    prompt = f"""
 STUDENT CONVERSATION:
 {history_text or "No previous conversation."}
 
 QUESTION:
 {question}
 
+LECTURE OVERVIEW (summary of the whole video):
+{asset.get("summary") or "Not available."}
+
 RETRIEVED VIDEO TRANSCRIPT:
-{context}
+{context or "No closely matching passages."}
 
-Answer using only the transcript context.
-Mention relevant timestamps.
-""",
-        system_instruction=YOUTUBE_RAG_SYSTEM_PROMPT,
-        temperature=0.1,
-        max_output_tokens=5000,
-    )
+Answer using only the overview and transcript above.
+Mention relevant timestamps when available.
+"""
 
-    sources = []
+    times = []
 
     for item in matches:
         timestamp = item["metadata"].get("start_seconds")
 
-        if timestamp is not None and timestamp not in sources:
-            sources.append(timestamp)
+        if timestamp is not None and timestamp not in times:
+            times.append(timestamp)
 
-    return {
-        "answer": answer,
-        "sources": [
-            {
-                "timestampSeconds": timestamp,
-                "timestamp": _format_time(timestamp),
-            }
-            for timestamp in sources
+    return (
+        {
+            "prompt": prompt,
+            "system_instruction": YOUTUBE_RAG_SYSTEM_PROMPT,
+            "temperature": 0.1,
+            "max_output_tokens": 8192,
+        },
+        [
+            {"timestampSeconds": t, "timestamp": _format_time(t)}
+            for t in times
         ],
-    }
+    )
 
 
 def generate_video_notes(

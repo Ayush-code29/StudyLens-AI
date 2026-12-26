@@ -33,8 +33,8 @@ router.post(
 
 router.post(
   "/pdf",
-  requireFeature("PDF_AI"),
   pdfUpload.single("file"),
+  requireFeature("PDF_AI"),
   asyncHandler(uploadPdf)
 );
 

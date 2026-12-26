@@ -546,7 +546,7 @@ export default function StudyLensGlassAuth(props) {
   );
 }
 
-const glassStyles = `
+export const glassStyles = `
 @import url("https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap");
 
 .sl-page {

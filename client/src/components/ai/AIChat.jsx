@@ -79,7 +79,7 @@ export default function AIChat({ messages, thinking }) {
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
               </div>
 
-              {!user && !message.error && <CopyButton text={message.content} />}
+              {!user && !message.error && !message.streaming && <CopyButton text={message.content} />}
             </div>
           </motion.div>
         );

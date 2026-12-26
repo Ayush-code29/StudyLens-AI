@@ -11,6 +11,13 @@ export function requireFeature(feature) {
 
     req.featureUsage = usage;
 
+    // A request that fails must not use up the user's quota.
+    res.once("finish", () => {
+      if (res.statusCode >= 400) {
+        usageService.refund(usage).catch(console.error);
+      }
+    });
+
     next();
   });
 }

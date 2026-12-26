@@ -27,6 +27,9 @@ const schema = z.object({
   SMTP_PASS: z.string().optional(),
   SMTP_FROM: z.string().optional(),
 
+  // Development only: "true" unlocks Pro features (PDF AI) for testing
+  DEV_UNLOCK_PRO: z.string().default("false").transform(v => v === "true"),
+
   // AI service
   AI_SERVICE_URL: z.string().url().optional(),
   AI_SERVICE_API_KEY: z.string().optional(),

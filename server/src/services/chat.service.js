@@ -5,8 +5,16 @@ import { aiService } from "./ai.service.js";
 import { usageService } from "./usage.service.js";
 import { httpError } from "../utils/http-error.js";
 
+function toHistory(conversation) {
+  return (conversation?.messages || []).slice(-12).map((item) => ({
+    role: item.role.toLowerCase(),
+    content: item.content,
+  }));
+}
+
 export const chatService = {
-  async askStudyAI(userId, { message, conversationId }) {
+  // Everything that can fail with a normal HTTP error happens before streaming.
+  async prepareStudy(userId, { message, conversationId }) {
     let conversation;
 
     if (conversationId) {
@@ -22,19 +30,14 @@ export const chatService = {
       if (conversation.assetId) {
         throw httpError(400, "This conversation belongs to a study material.");
       }
-    } else {
-      conversation = await chatRepository.createConversation({
-        userId,
-        title: message.slice(0, 60),
-      });
     }
 
-    const history = conversationId
-      ? conversation.messages.slice(-12).map((item) => ({
-          role: item.role.toLowerCase(),
-          content: item.content,
-        }))
-      : [];
+    const history = toHistory(conversation);
+
+    conversation ??= await chatRepository.createConversation({
+      userId,
+      title: message.slice(0, 60),
+    });
 
     await chatRepository.createMessage({
       conversationId: conversation.id,
@@ -42,48 +45,14 @@ export const chatService = {
       content: message,
     });
 
-    const result = await aiService.studyChat({
-      message,
-      history,
-      userId,
-    });
-
-    const answer = result.answer || result.response;
-
-    if (!answer || typeof answer !== "string") {
-      throw httpError(502, "AI returned an invalid response.");
-    }
-
-    const assistantMessage = await prisma.$transaction(async (tx) => {
-      const saved = await tx.chatMessage.create({
-        data: {
-          conversationId: conversation.id,
-          role: "ASSISTANT",
-          content: answer,
-          metadata: result.metadata || undefined,
-        },
-      });
-
-      await tx.chatConversation.update({
-        where: { id: conversation.id },
-        data: {
-          updatedAt: new Date(),
-          ...(conversation.title === "New conversation"
-            ? { title: message.slice(0, 60) }
-            : {}),
-        },
-      });
-
-      return saved;
-    });
-
     return {
       conversationId: conversation.id,
-      message: assistantMessage,
+      path: "/api/v1/study/chat/stream",
+      payload: { message, history },
     };
   },
 
-  async askAboutAsset(userId, assetId, { message, conversationId }) {
+  async prepareAsset(userId, assetId, { message, conversationId }) {
     const asset = await assetRepository.findOwned(assetId, userId);
 
     if (!asset) throw httpError(404, "Study material not found.");
@@ -108,25 +77,18 @@ export const chatService = {
       }
     }
 
-    await usageService.consumeFeature(
+    const usage = await usageService.consumeFeature(
       userId,
       asset.type === "PDF_DOCUMENT" ? "PDF_AI" : "STUDY_AI"
     );
 
-    if (!conversation) {
-      conversation = await chatRepository.createConversation({
-        userId,
-        assetId,
-        title: message.slice(0, 60),
-      });
-    }
+    const history = toHistory(conversation);
 
-    const history = conversationId
-      ? conversation.messages.slice(-12).map((item) => ({
-          role: item.role.toLowerCase(),
-          content: item.content,
-        }))
-      : [];
+    conversation ??= await chatRepository.createConversation({
+      userId,
+      assetId,
+      title: message.slice(0, 60),
+    });
 
     await chatRepository.createMessage({
       conversationId: conversation.id,
@@ -134,40 +96,30 @@ export const chatService = {
       content: message,
     });
 
-    const result = await aiService.assetChat({
-      assetId: asset.id,
-      question: message,
-      history,
-    });
-
-    const answer = result.answer || result.response;
-
-    if (!answer || typeof answer !== "string") {
-      throw httpError(502, "AI returned an invalid response.");
-    }
-
-    const assistantMessage = await prisma.$transaction(async (tx) => {
-      const saved = await tx.chatMessage.create({
-        data: {
-          conversationId: conversation.id,
-          role: "ASSISTANT",
-          content: answer,
-          metadata: { sources: result.sources || [] },
-        },
-      });
-
-      await tx.chatConversation.update({
-        where: { id: conversation.id },
-        data: { updatedAt: new Date() },
-      });
-
-      return saved;
-    });
-
     return {
+      usage,
       conversationId: conversation.id,
-      message: assistantMessage,
+      path: "/api/v1/assets/chat/stream",
+      payload: { assetId: asset.id, question: message, history },
     };
+  },
+
+  streamAnswer(path, payload, signal) {
+    return aiService.stream(path, payload, signal);
+  },
+
+  async saveAnswer(conversationId, content, metadata) {
+    const [saved] = await prisma.$transaction([
+      prisma.chatMessage.create({
+        data: { conversationId, role: "ASSISTANT", content, metadata },
+      }),
+      prisma.chatConversation.update({
+        where: { id: conversationId },
+        data: { updatedAt: new Date() },
+      }),
+    ]);
+
+    return saved;
   },
 
   async list(userId) {

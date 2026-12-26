@@ -51,15 +51,49 @@ export const aiService = {
     return aiRequest("/api/v1/pdf/process", payload, { timeout: 30 * 60_000 });
   },
 
-  studyChat(payload) {
-    return aiRequest("/api/v1/study/chat", payload);
-  },
-
   deleteAsset(assetId) {
     return aiRequest(`/api/v1/assets/${assetId}`, null, { method: "DELETE" });
   },
 
-  assetChat(payload) {
-    return aiRequest("/api/v1/assets/chat", payload);
+  // Yields { type: "delta" | "done" | "error", ... } as the AI writes.
+  async *stream(path, payload, signal) {
+    const { baseUrl, apiKey } = getAiConfig();
+    let response;
+
+    try {
+      response = await fetch(`${baseUrl}${path}`, {
+        method: "POST",
+        dispatcher,
+        headers: {
+          "Content-Type": "application/json",
+          "x-internal-api-key": apiKey,
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(300_000)]),
+      });
+    } catch {
+      throw httpError(503, "AI service is currently unavailable.");
+    }
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw httpError(
+        response.status >= 500 ? 502 : response.status,
+        typeof data.detail === "string" ? data.detail : "AI processing failed."
+      );
+    }
+
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    for await (const chunk of response.body) {
+      buffer += decoder.decode(chunk, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop();
+
+      for (const line of lines) {
+        if (line.trim()) yield JSON.parse(line);
+      }
+    }
   },
 };
