@@ -3,7 +3,7 @@ import { GraduationCap, Plus, X } from "lucide-react";
 import { MODES } from "./AIModeSelector";
 
 export default function AISidebar({ open, onClose, onNewChat, chats, activeId, onSelect }) {
-  const history = chats.filter((chat) => chat.messages.length > 0);
+  const history = chats.filter((chat) => chat.conversationId || chat.messages.length > 0);
 
   return (
     <>

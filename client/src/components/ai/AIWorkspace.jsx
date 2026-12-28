@@ -53,6 +53,23 @@ let counter = 0;
 const uid = () => `${Date.now()}-${counter++}`;
 const createChat = (mode) => ({ id: uid(), mode, title: "New chat", messages: [], source: null });
 
+const LAST_CHAT = "studylens:last-chat";
+
+// A saved conversation from the server. Its messages load when it is opened.
+function fromServer(conversation, asset) {
+  const mode = !conversation.assetId ? "study" : asset?.type === "YOUTUBE_LECTURE" ? "youtube" : "pdf";
+  return {
+    id: conversation.id,
+    conversationId: conversation.id,
+    assetId: conversation.assetId,
+    mode,
+    title: conversation.title || "Conversation",
+    messages: [],
+    loaded: false,
+    source: asset ? { type: mode, name: asset.title, url: asset.sourceUrl } : null,
+  };
+}
+
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function createAsset(source) {
@@ -93,10 +110,12 @@ export default function AIWorkspace() {
   const endRef = useRef(null);
   const scrollRef = useRef(null);
   const abortRef = useRef(null);
+  const startedRef = useRef(false);
 
   const active = chats.find((chat) => chat.id === activeId) ?? chats[0];
   const welcome = welcomeContent[active.mode];
   const needsSource = active.mode !== "study" && !active.source;
+  const loadingHistory = active.loaded === false;
   const busy = busyChatId !== null;
   const lastMessage = active.messages[active.messages.length - 1];
   // Dots show only until the first word arrives.
@@ -122,8 +141,69 @@ export default function AIWorkspace() {
   const updateChat = (id, change) =>
     setChats((previous) => previous.map((chat) => (chat.id === id ? { ...chat, ...change(chat) } : chat)));
 
+  // Load the saved conversation list from the server.
+  useEffect(() => {
+    let cancelled = false;
+    const firstId = activeId;
+
+    Promise.all([api("/chat/conversations"), api("/assets").catch(() => [])])
+      .then(([conversations, assets]) => {
+        if (cancelled) return;
+        const saved = conversations.map((c) => fromServer(c, assets.find((a) => a.id === c.assetId)));
+        setChats((previous) => [
+          ...previous,
+          ...saved.filter((s) => !previous.some((p) => p.conversationId === s.id)),
+        ]);
+
+        // Reopen where the user left off, unless a home page card chose a mode.
+        let last = null;
+        try {
+          last = localStorage.getItem(LAST_CHAT);
+        } catch {
+          /* storage blocked */
+        }
+        if (!params.get("mode") && !startedRef.current && saved.some((s) => s.id === last)) {
+          setActiveId((current) => (current === firstId ? last : current));
+        }
+      })
+      .catch((error) => console.error("Could not load history:", error));
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Load a saved conversation's messages when it is opened.
+  useEffect(() => {
+    if (!loadingHistory || active.loadError) return;
+    const { id } = active;
+
+    api(`/chat/conversations/${id}`)
+      .then((conversation) =>
+        updateChat(id, () => ({
+          loaded: true,
+          messages: conversation.messages.map((m) => ({
+            id: m.id,
+            role: m.role.toLowerCase(),
+            content: m.content,
+          })),
+        }))
+      )
+      .catch(() => updateChat(id, () => ({ loadError: true })));
+  }, [active.id, loadingHistory, active.loadError]);
+
+  useEffect(() => {
+    if (!active.conversationId) return;
+    try {
+      localStorage.setItem(LAST_CHAT, active.conversationId);
+    } catch {
+      /* storage blocked */
+    }
+  }, [active.conversationId]);
+
   const select = (id) => {
     setActiveId(id);
+    updateChat(id, () => ({ loadError: false }));
     setInput("");
     closeOnMobile();
   };
@@ -139,7 +219,7 @@ export default function AIWorkspace() {
   };
 
   const newChat = () => {
-    if (active.messages.length === 0 && !active.source) return closeOnMobile();
+    if (active.messages.length === 0 && !active.source && !active.conversationId) return closeOnMobile();
     const fresh = createChat(active.mode);
     setChats((previous) => [fresh, ...previous]);
     select(fresh.id);
@@ -147,7 +227,8 @@ export default function AIWorkspace() {
 
   const send = async (text) => {
     const content = (typeof text === "string" ? text : input).trim();
-    if (!content || busy || needsSource) return;
+    if (!content || busy || needsSource || loadingHistory) return;
+    startedRef.current = true;
 
     const chatId = active.id;
     const userMessage = { id: uid(), role: "user", content };
@@ -203,7 +284,7 @@ export default function AIWorkspace() {
       await typewriter.drain();
       showReply(answer, false);
     } catch (error) {
-      if (error.assetFailed) updateChat(chatId, () => ({ assetId: null }));
+      if (error.assetFailed) updateChat(chatId, (chat) => ({ assetId: null, source: chat.source?.file || chat.source?.url ? chat.source : null }));
       // Keep whatever part of the answer already arrived.
       if (answer) {
         await typewriter.drain();
@@ -214,6 +295,17 @@ export default function AIWorkspace() {
       }));
     } finally {
       setBusyChatId(null);
+    }
+  };
+
+  // A new file or link on a saved chat starts a new chat, so the old one stays in history.
+  const changeSource = (source) => {
+    if (active.conversationId) {
+      const fresh = { ...createChat(active.mode), source };
+      setChats((previous) => [fresh, ...previous]);
+      select(fresh.id);
+    } else {
+      updateChat(active.id, () => ({ source, assetId: null }));
     }
   };
 
@@ -239,7 +331,11 @@ export default function AIWorkspace() {
         />
 
         <div ref={scrollRef} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-          {active.messages.length === 0 ? (
+          {loadingHistory ? (
+            <p role="status" className="m-auto px-5 text-sm text-white/40">
+              {active.loadError ? "Couldn't load this conversation. Select it again to retry." : "Loading conversation…"}
+            </p>
+          ) : active.messages.length === 0 ? (
             <motion.div
               key={active.mode}
               initial={reduceMotion ? false : { opacity: 0, y: 16 }}
@@ -299,8 +395,8 @@ export default function AIWorkspace() {
           onSend={send}
           mode={active.mode}
           source={active.source}
-          onSourceChange={(source) => updateChat(active.id, () => ({ source, assetId: null, conversationId: null }))}
-          disabled={busy}
+          onSourceChange={changeSource}
+          disabled={busy || loadingHistory}
         />
       </main>
     </div>

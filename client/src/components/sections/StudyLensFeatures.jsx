@@ -148,7 +148,7 @@ const FEATURES = [
   {
     number: "01",
     title: "YouTube Lecture AI",
-    href: "/youtube-ai",
+    href: "/ai?mode=youtube",
     description:
       "Turn hours of lectures into structured notes, clear summaries and key concepts you can revisit anytime.",
     icon: Play,
@@ -160,7 +160,7 @@ const FEATURES = [
   {
     number: "02",
     title: "PDF Helper",
-    href: "/pdf-helper",
+    href: "/ai?mode=pdf",
     description:
       "Go beyond reading. Explore documents, extract important information and understand complex material with ease.",
     icon: FileText,
@@ -171,7 +171,7 @@ const FEATURES = [
   {
     number: "03",
     title: "Study AI",
-    href: "/study-ai",
+    href: "/ai?mode=study",
     description:
       "Ask questions, simplify difficult concepts and learn at your own pace with your personal study companion.",
     icon: MessageSquare,
