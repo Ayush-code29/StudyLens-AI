@@ -4,6 +4,8 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, Copy, GraduationCap } from "lucide-react";
 
+import AIMarkdown from "./AIMarkdown";
+
 function Avatar() {
   return (
     <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-black">
@@ -71,6 +73,9 @@ export default function AIChat({ messages, thinking }) {
             {!user && <Avatar />}
 
             <div className={`min-w-0 ${user ? "max-w-[85%] rounded-2xl rounded-br-md bg-white/[0.08] px-4 py-3" : "flex-1"}`}>
+              {!user && !message.error ? (
+                <AIMarkdown content={message.content} streaming={message.streaming} />
+              ) : (
               <div
                 className={`prose prose-invert max-w-none text-[15px] leading-7 prose-p:my-2 prose-headings:font-medium prose-headings:tracking-tight prose-headings:text-white prose-strong:text-white prose-code:rounded prose-code:bg-white/10 prose-code:px-1.5 prose-code:py-0.5 prose-code:before:content-none prose-code:after:content-none prose-pre:rounded-xl prose-pre:border prose-pre:border-white/10 prose-pre:bg-[#111] prose-li:my-1 prose-a:text-white prose-a:underline-offset-4 ${
                   message.error ? "text-red-300" : user ? "text-white" : "text-white/80"
@@ -78,6 +83,7 @@ export default function AIChat({ messages, thinking }) {
               >
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
               </div>
+              )}
 
               {!user && !message.error && !message.streaming && <CopyButton text={message.content} />}
             </div>
