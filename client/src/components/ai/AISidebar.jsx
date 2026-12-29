@@ -1,8 +1,39 @@
-import { GraduationCap, Plus, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { GraduationCap, Plus, Trash2, X } from "lucide-react";
 
 import { MODES } from "./AIModeSelector";
 
-export default function AISidebar({ open, onClose, onNewChat, chats, activeId, onSelect }) {
+export default function AISidebar({ open, onClose, onNewChat, chats, activeId, onSelect, onDelete, busyId }) {
+  const [target, setTarget] = useState(null); // chat waiting for delete confirmation
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState("");
+
+  const cancel = () => {
+    if (deleting) return;
+    setTarget(null);
+    setError("");
+  };
+
+  const confirmDelete = async () => {
+    setDeleting(true);
+    setError("");
+    try {
+      await onDelete(target);
+      setTarget(null);
+    } catch (err) {
+      setError(err.message || "Couldn't delete. Please try again.");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!target) return;
+    const onKey = (e) => e.key === "Escape" && cancel();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [target, deleting]);
+
   const history = chats.filter((chat) => chat.conversationId || chat.messages.length > 0);
 
   return (
@@ -65,23 +96,61 @@ export default function AISidebar({ open, onClose, onNewChat, chats, activeId, o
               const active = chat.id === activeId;
 
               return (
-                <button
-                  key={chat.id}
-                  type="button"
-                  onClick={() => onSelect(chat.id)}
-                  aria-current={active ? "true" : undefined}
-                  className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[13px] outline-none transition focus-visible:ring-2 focus-visible:ring-white/60 ${
-                    active ? "bg-white/[0.08] text-white" : "text-white/55 hover:bg-white/[0.05] hover:text-white"
-                  }`}
-                >
-                  <Icon size={15} strokeWidth={1.8} className="shrink-0 opacity-70" />
-                  <span className="truncate">{chat.title}</span>
-                </button>
+                <div key={chat.id} className="group relative">
+                  <button
+                    type="button"
+                    onClick={() => onSelect(chat.id)}
+                    aria-current={active ? "true" : undefined}
+                    className={`flex w-full items-center gap-3 rounded-lg py-2.5 pl-3 pr-10 text-left text-[13px] outline-none transition focus-visible:ring-2 focus-visible:ring-white/60 ${
+                      active ? "bg-white/[0.08] text-white" : "text-white/55 hover:bg-white/[0.05] hover:text-white"
+                    }`}
+                  >
+                    <Icon size={15} strokeWidth={1.8} className="shrink-0 opacity-70" />
+                    <span className="truncate">{chat.title}</span>
+                  </button>
+                  {/* Always visible on touch screens, shown on hover on desktop */}
+                  <button
+                    type="button"
+                    onClick={() => setTarget(chat)}
+                    disabled={chat.id === busyId}
+                    aria-label={`Delete ${chat.title}`}
+                    title="Delete"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-white/40 outline-none transition hover:bg-white/10 hover:text-red-400 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-white/60 disabled:hidden lg:opacity-0 lg:group-hover:opacity-100"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
               );
             })}
           </nav>
         </div>
       </aside>
+
+      {target && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4" onClick={cancel}>
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="delete-title"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#141414] p-5"
+          >
+            <h2 id="delete-title" className="text-base font-medium text-white">Delete conversation?</h2>
+            <p className="mt-2 text-sm leading-6 text-white/55 [overflow-wrap:anywhere]">
+              This will permanently delete “{target.title}”.
+            </p>
+            {error && <p className="mt-2 text-sm text-red-300">{error}</p>}
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" autoFocus onClick={cancel} disabled={deleting} className="rounded-lg border border-white/10 px-4 py-2 text-sm text-white/80 transition hover:bg-white/10 disabled:opacity-40">
+                Cancel
+              </button>
+              <button type="button" onClick={confirmDelete} disabled={deleting} className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-red-500 disabled:opacity-50">
+                {deleting ? "Deleting…" : "Delete"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

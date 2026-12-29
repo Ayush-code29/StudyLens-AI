@@ -225,6 +225,24 @@ export default function AIWorkspace() {
     select(fresh.id);
   };
 
+  const deleteChat = async (chat) => {
+    if (chat.conversationId) {
+      try {
+        await api(`/chat/conversations/${chat.conversationId}`, { method: "DELETE" });
+      } catch (error) {
+        if (error.status !== 404) throw error; // 404: already deleted
+      }
+    }
+
+    // If the open chat was deleted, show a new one in the same mode.
+    const fresh = createChat(chat.mode);
+    setChats((previous) => {
+      const rest = previous.filter((c) => c.id !== chat.id);
+      return chat.id === activeId ? [fresh, ...rest] : rest;
+    });
+    setActiveId((current) => (current === chat.id ? fresh.id : current));
+  };
+
   const send = async (text) => {
     const content = (typeof text === "string" ? text : input).trim();
     if (!content || busy || needsSource || loadingHistory) return;
@@ -320,6 +338,8 @@ export default function AIWorkspace() {
         chats={chats}
         activeId={active.id}
         onSelect={select}
+        onDelete={deleteChat}
+        busyId={busyChatId}
       />
 
       <main className="relative flex min-w-0 flex-1 flex-col">
