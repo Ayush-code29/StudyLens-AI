@@ -12,7 +12,6 @@ const COLUMNS = [
       { label: "YouTube Lecture AI", href: "/ai?mode=youtube" },
       { label: "PDF Helper", href: "/ai?mode=pdf" },
       { label: "Study AI", href: "/ai?mode=study" },
-      { label: "Pricing", href: "#pricing" },
     ],
   },
   {

@@ -12,13 +12,6 @@ export const profileService = {
         role: true,
         emailVerifiedAt: true,
         createdAt: true,
-        subscription: {
-          select: {
-            plan: true,
-            status: true,
-            currentPeriodEnd: true,
-          },
-        },
       },
     });
 

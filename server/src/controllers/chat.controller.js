@@ -1,8 +1,7 @@
 import { chatService } from "../services/chat.service.js";
-import { usageService } from "../services/usage.service.js";
 
 // Server-Sent Events: one "data: {json}" block per piece of the answer.
-async function sendStream(res, { conversationId, path, payload }, usage) {
+async function sendStream(res, { conversationId, path, payload }) {
   const controller = new AbortController();
 
   // Fires when the browser disconnects before we finish.
@@ -61,7 +60,6 @@ async function sendStream(res, { conversationId, path, payload }, usage) {
 
     if (!controller.signal.aborted) {
       console.error("[Chat stream]", error.message);
-      if (usage) await usageService.refund(usage).catch(console.error);
       send({
         type: "error",
         message: error.statusCode
@@ -80,7 +78,7 @@ export const streamStudyAI = async (req, res) => {
     req.validatedBody
   );
 
-  await sendStream(res, prepared, req.featureUsage);
+  await sendStream(res, prepared);
 };
 
 export const streamAssetChat = async (req, res) => {
@@ -90,7 +88,7 @@ export const streamAssetChat = async (req, res) => {
     req.validatedBody
   );
 
-  await sendStream(res, prepared, prepared.usage);
+  await sendStream(res, prepared);
 };
 
 export const listConversations = async (req, res) => {

@@ -5,7 +5,6 @@ import { AI_QUEUE_NAME } from "../config/ai.queue.js";
 
 import { prisma } from "../config/db.js";
 import { aiService } from "../services/ai.service.js";
-import { usageService } from "../services/usage.service.js";
 
 async function processJob(job) {
   const { assetId } = job.data;
@@ -127,14 +126,6 @@ async function processJob(job) {
           dbError.message
         );
       });
-
-      // Failed processing should not count against the plan limit.
-      await usageService
-        .refundMonthly(
-          asset.userId,
-          job.name === "pdf-processing" ? "PDF_AI" : "YOUTUBE_LECTURE"
-        )
-        .catch(console.error);
     }
 
     throw permanent ? new UnrecoverableError(error.message) : error;

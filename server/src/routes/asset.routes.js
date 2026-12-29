@@ -1,7 +1,6 @@
 import { Router } from "express";
 
 import { requireAuth } from "../middlewares/auth.middleware.js";
-import { requireFeature } from "../middlewares/entitlement.middleware.js";
 import { validate } from "../middlewares/validate.middleware.js";
 import { asyncHandler } from "../utils/async-handler.js";
 
@@ -27,14 +26,12 @@ router.use(requireAuth);
 router.post(
   "/youtube",
   validate(youtubeSchema),
-  requireFeature("YOUTUBE_LECTURE"),
   asyncHandler(createYoutubeAsset)
 );
 
 router.post(
   "/pdf",
   pdfUpload.single("file"),
-  requireFeature("PDF_AI"),
   asyncHandler(uploadPdf)
 );
 

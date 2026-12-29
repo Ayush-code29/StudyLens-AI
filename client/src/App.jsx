@@ -1,4 +1,3 @@
-
 import React from "react";
 import { Routes, Route } from "react-router-dom";
 
@@ -7,10 +6,10 @@ import InkOrbitHero from "./components/sections/InkOrbitHero";
 import StudyLensFlashNetwork from "./components/sections/StudyLensFlashNetwork";
 import StudyLensFeatures from "./components/sections/StudyLensFeatures";
 import WhyStudyLens from "./components/sections/WhyStudyLens";
-import StudyLensPricing from "./components/sections/StudyLensPricing";
 import StudyLensFooter from "./components/sections/StudyLensFooter";
 import AIWorkspacePage from "./pages/AIWorkspacePage";
 import Login from "./pages/Login";
+import TipStrip from "./components/ui/TipStrip";
 
 const Home = () => {
   const scrollToFeatures = () => {
@@ -56,9 +55,6 @@ const Home = () => {
       {/* Why StudyLens */}
       <WhyStudyLens />
 
-      {/* Pricing */}
-      <StudyLensPricing />
-
       {/* Footer */}
       <StudyLensFooter />
     </main>
@@ -67,11 +63,14 @@ const Home = () => {
 
 const App = () => {
   return (
-    <Routes>
-      <Route path="/" element={<Home />} />
-      <Route path="/login" element={<Login />} />
-      <Route path="/ai" element={<AIWorkspacePage />} />
-    </Routes>
+    <>
+      <Routes>
+        <Route path="/" element={<Home />} />
+        <Route path="/login" element={<Login />} />
+        <Route path="/ai" element={<AIWorkspacePage />} />
+      </Routes>
+      <TipStrip />
+    </>
   );
 };
 

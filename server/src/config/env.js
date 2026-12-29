@@ -1,4 +1,3 @@
-
 import "dotenv/config";
 import { z } from "zod";
 
@@ -37,12 +36,7 @@ const schema = z.object({
   // Cloudinary
   CLOUDINARY_CLOUD_NAME: z.string().optional(),
   CLOUDINARY_API_KEY: z.string().optional(),
-  CLOUDINARY_API_SECRET: z.string().optional(),
-
-  // Razorpay
-  RAZORPAY_KEY_ID: z.string().optional(),
-  RAZORPAY_KEY_SECRET: z.string().optional(),
-  RAZORPAY_WEBHOOK_SECRET: z.string().optional()
+  CLOUDINARY_API_SECRET: z.string().optional()
 });
 
 const parsed = schema.safeParse(process.env);
@@ -86,19 +80,6 @@ export function assertCloudinaryConfigured() {
   if (missing.length) {
     throw new Error(
       `Missing Cloudinary configuration: ${missing.join(", ")}`
-    );
-  }
-}
-
-export function assertRazorpayConfigured() {
-  const missing = [
-    "RAZORPAY_KEY_ID",
-    "RAZORPAY_KEY_SECRET"
-  ].filter(key => !env[key]);
-
-  if (missing.length) {
-    throw new Error(
-      `Missing Razorpay configuration: ${missing.join(", ")}`
     );
   }
 }

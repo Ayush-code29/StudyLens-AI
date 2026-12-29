@@ -2,7 +2,6 @@ import { prisma } from "../config/db.js";
 import { chatRepository } from "../repositories/chat.repository.js";
 import { assetRepository } from "../repositories/asset.repository.js";
 import { aiService } from "./ai.service.js";
-import { usageService } from "./usage.service.js";
 import { httpError } from "../utils/http-error.js";
 
 function toHistory(conversation) {
@@ -77,11 +76,6 @@ export const chatService = {
       }
     }
 
-    const usage = await usageService.consumeFeature(
-      userId,
-      asset.type === "PDF_DOCUMENT" ? "PDF_AI" : "STUDY_AI"
-    );
-
     const history = toHistory(conversation);
 
     conversation ??= await chatRepository.createConversation({
@@ -97,7 +91,6 @@ export const chatService = {
     });
 
     return {
-      usage,
       conversationId: conversation.id,
       path: "/api/v1/assets/chat/stream",
       payload: { assetId: asset.id, question: message, history },
