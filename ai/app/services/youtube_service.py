@@ -3,6 +3,7 @@ import logging
 import math
 import re
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlparse, parse_qs
@@ -332,44 +333,25 @@ def process_youtube(asset_id: str, url: str):
     ]
 
     try:
-        index_documents(asset_id, vector_documents)
+        # One summary call for the whole lecture, while indexing runs alongside.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            indexing = pool.submit(index_documents, asset_id, vector_documents)
 
-        # Map-reduce summary (about 20k characters per request).
-        partial_summaries = []
-
-        for batch in _merge_segments(
-            [
-                {**p, "text": f"[{_format_time(p['start'])}] {p['text']}"}
-                for p in passages
-            ],
-            20000,
-        ):
-            partial_summaries.append(generate_text(
+            summary = generate_text(
                 prompt=f"""
-Create a faithful study summary of this lecture segment.
+Write one coherent, well-structured study overview of the whole lecture below.
 
-Preserve important definitions, explanations, examples and formulas.
-Do not invent information.
+Cover the lecture from start to end. Preserve important definitions,
+explanations, examples and formulas. Do not invent information.
 
 TRANSCRIPT:
-{batch['text']}
+{transcript}
 """,
                 temperature=0.2,
-                max_output_tokens=8192,
-            ))
+                max_output_tokens=16384,
+            )
 
-        summary = generate_text(
-            prompt="""
-Combine these partial lecture summaries into one coherent,
-well-structured overview for a student.
-
-Avoid repetition and preserve important concepts.
-
-PARTIAL SUMMARIES:
-""" + "\n\n".join(partial_summaries),
-            temperature=0.2,
-            max_output_tokens=8192,
-        )
+            indexing.result()
 
         units = _create_video_units(asset_id, segments, actual_duration)
 

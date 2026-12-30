@@ -1,5 +1,5 @@
-
 import re
+from concurrent.futures import ThreadPoolExecutor
 
 import chromadb
 
@@ -51,22 +51,26 @@ def index_documents(
     collection = get_collection(asset_id)
 
     batch_size = 32
+    batches = [
+        documents[start:start + batch_size]
+        for start in range(0, len(documents), batch_size)
+    ]
 
-    for start in range(0, len(documents), batch_size):
-        batch = documents[start:start + batch_size]
-
-        texts = [item["text"] for item in batch]
-        embeddings = embed_texts(
-            texts,
+    def embed(batch):
+        return embed_texts(
+            [item["text"] for item in batch],
             task_type="RETRIEVAL_DOCUMENT",
         )
 
-        collection.add(
-            ids=[item["id"] for item in batch],
-            documents=texts,
-            embeddings=embeddings,
-            metadatas=[item["metadata"] for item in batch],
-        )
+    # Embed several batches at once. Chroma writes stay on this thread.
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for batch, embeddings in zip(batches, pool.map(embed, batches)):
+            collection.add(
+                ids=[item["id"] for item in batch],
+                documents=[item["text"] for item in batch],
+                embeddings=embeddings,
+                metadatas=[item["metadata"] for item in batch],
+            )
 
 
 def search_documents(

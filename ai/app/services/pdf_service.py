@@ -1,6 +1,6 @@
-
 import re
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -129,21 +129,6 @@ def _split_text(text: str, chunk_size: int, overlap: int):
     return chunks
 
 
-def _batch_text(parts: list[str], limit: int):
-    batch, size = [], 0
-
-    for part in parts:
-        if batch and size + len(part) > limit:
-            yield "\n\n".join(batch)
-            batch, size = [], 0
-
-        batch.append(part)
-        size += len(part)
-
-    if batch:
-        yield "\n\n".join(batch)
-
-
 def _extract_pdf(pdf_path: Path):
     document = fitz.open(pdf_path)
 
@@ -233,37 +218,28 @@ def process_pdf(asset_id: str, pdf_url: str):
 
                 chunk_index += 1
 
-        index_documents(asset_id, vector_documents)
+        # Gemini can read a 100-page document in one request, so summarise it
+        # in a single call, while the search index is built alongside.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            indexing = pool.submit(index_documents, asset_id, vector_documents)
 
-        # A hierarchical map-reduce summary keeps individual prompts
-        # within a manageable context size.
-        partial_summaries = []
+            content = "\n\n".join(full_text)
 
-        for context in _batch_text(full_text, 24000):
-            partial_summaries.append(generate_text(
+            summary = generate_text(
                 prompt=f"""
-Create a faithful summary of the following PDF excerpts.
+Write one coherent, well-structured study overview of the whole PDF below.
 
-Preserve important concepts, definitions, examples and formulas.
-Do not add outside knowledge.
+Cover every major section. Preserve important concepts, definitions,
+examples and formulas. Do not add outside knowledge.
 
 CONTENT:
-{context}
+{content}
 """,
                 temperature=0.2,
-                max_output_tokens=8192,
-            ))
+                max_output_tokens=16384,
+            )
 
-        summary = generate_text(
-            prompt="""
-Combine the following partial PDF summaries into one coherent
-overview. Preserve the important ideas and avoid repetition.
-
-PARTIAL SUMMARIES:
-""" + "\n\n".join(partial_summaries),
-            temperature=0.2,
-            max_output_tokens=8192,
-        )
+            indexing.result()
 
         title = generate_text(
             prompt=(
